@@ -15,6 +15,9 @@
   function createProxy() {
     return new Proxy({}, {
       get: function(target, prop) {
+        // Prevent JavaScript from treating farmezAPI as a Promise
+        if (prop === "then") return undefined;
+      
         if (_real) return _real[prop];
         return function() {
           var args = Array.prototype.slice.call(arguments);
