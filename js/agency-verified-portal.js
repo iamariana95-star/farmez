@@ -773,8 +773,10 @@
           dailyRate: Number(saved.dailyRate) > 0 ? Number(saved.dailyRate) : remote.dailyRate,
           experience: saved.experience != null && saved.experience !== '' ? saved.experience : remote.experience,
           notes: saved.notes != null ? saved.notes : (remote.notes || ''),
-          deployment: saved.deployment || null,
-          status: saved.status || remote.status,
+          deployment: saved.deployment || remote.deployment || null,
+          status: ['Deployed', 'Unavailable', 'Inactive'].includes(canonicalStatusName(saved.status))
+            ? saved.status
+            : (['Deployed', 'Unavailable', 'Inactive'].includes(canonicalStatusName(remote.status)) ? remote.status : (saved.status || remote.status)),
           progress: saved.progress,
           unavailableReason: saved.unavailableReason || '',
           firestoreId: saved.firestoreId || remote.firestoreId || '',
@@ -960,10 +962,9 @@
   }
 
   function findRosterWorker(workerId, name) {
-    const id = String(workerId || '');
     const wanted = workerNameKey(name);
     const list = state.workers || [];
-    const byId = id ? list.find((worker) => String(worker.id) === id) : null;
+    const byId = findWorkerById(workerId);
     if (byId) return byId;
     if (!wanted) return null;
     const byName = list.find((worker) => workerNameKey(worker.fullName) === wanted);
@@ -984,8 +985,7 @@
       const tracks = Array.isArray(dep.workerTracks) ? dep.workerTracks : [];
       const ids = Array.isArray(dep.workerIds) ? dep.workerIds : [];
       if (!tracks.length && !ids.length) return;
-      const kept = ['workers_deployed', 'job_in_progress', 'extension_pending'];
-      if (!kept.includes(String(flow.flowStatus || ''))) return;
+      if (!flowCrewIsActive(flow)) return;
       const people = new Map();
       ids.forEach((id) => {
         if (id == null || id === '') return;
@@ -1104,12 +1104,19 @@
     return status === 'job_completed' || status === 'rated_archived' || dep === 'completed';
   }
 
-  function flowIsDeployed(flow) {
+  function flowCrewIsActive(flow) {
     if (!flow) return false;
     const status = String(flow.flowStatus || '');
+    if (['job_completed', 'rated_archived', 'terminated_by_parties', 'rejected'].includes(status)) return false;
+    if (['workers_deployed', 'job_in_progress', 'extension_pending'].includes(status)) return true;
     const dep = String(flow.deployment?.status || '');
-    if (['workers_deployed', 'job_in_progress', 'extension_pending', 'job_completed'].includes(status)) return true;
     return dep === 'deployed' || dep === 'in_progress';
+  }
+
+  function flowIsDeployed(flow) {
+    if (!flow) return false;
+    if (flowCrewIsActive(flow)) return true;
+    return String(flow.flowStatus || '') === 'job_completed';
   }
 
   function workerIsOnDeployedJob(worker) {
@@ -1171,6 +1178,8 @@
       skills: Array.isArray(row.skills) ? row.skills : [],
       experience: Number(row.experience ?? row.years_experience) || 0,
       status: row.status || (row.is_available === false ? 'Unavailable' : 'Available'),
+      deployment: row.deployment || null,
+      unavailableReason: row.unavailableReason || '',
       location: row.location || '',
       city: row.city || '',
       province: row.province || '',
@@ -1200,7 +1209,9 @@
   }
 
   function findWorkerById(id) {
-    return (state.workers || []).find((worker) => String(worker.id) === String(id)) || null;
+    const key = String(id || '');
+    if (!key) return null;
+    return (state.workers || []).find((worker) => String(worker.id) === key || String(worker.firestoreId || '') === key) || null;
   }
 
   function normalizeWorkerRecord(w) {
@@ -2724,6 +2735,7 @@
         worker.deployment.fieldStatus = 'Scheduled';
         worker.deployment.fieldNote = '';
       }
+      if (worker) publishEditedWorker(worker);
     });
 
     Flow.deployWorkers(flow, {
@@ -2875,7 +2887,9 @@
     mountTabFilters();
     const tbody = document.getElementById('workerPoolBody');
     if (!tbody) return;
+    syncRosterFromFlows();
     releaseWorkersNotYetDeployed();
+    syncRosterFromFlows();
     state.workers = (state.workers || []).map(normalizeWorkerRecord).filter(Boolean);
     state.workers.forEach((worker) => {
       worker.status = workerStatusBucket(worker);
@@ -3923,6 +3937,15 @@
       experience: Number(worker.experience) || 0,
       notes: String(worker.notes || '').slice(0, 500),
       status: worker.status || 'Available',
+      unavailableReason: String(worker.unavailableReason || '').slice(0, 200),
+      deployment: worker.deployment ? {
+        flowId: String(worker.deployment.flowId || ''),
+        clientName: String(worker.deployment.clientName || ''),
+        jobTitle: String(worker.deployment.jobTitle || ''),
+        startDate: String(worker.deployment.startDate || ''),
+        endDate: String(worker.deployment.endDate || ''),
+        fieldStatus: String(worker.deployment.fieldStatus || ''),
+      } : null,
       contact: String(worker.contact || worker.phone || ''),
       phone: String(worker.phone || worker.contact || ''),
     };
