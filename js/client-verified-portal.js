@@ -1904,6 +1904,88 @@
     return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${job.id}">${label}</button>`;
   }
 
+  const SETTLE_METHODS = [
+    { id: 'gcash', name: 'GCash', note: 'Instant · No extra fee', mark: 'G', color: '#2f6fed' },
+    { id: 'cash', name: 'Cash', note: 'Pay in person to the agency', mark: '₱', color: '#1f7b3e' },
+    { id: 'bank', name: 'Bank transfer', note: '1–2 business days', mark: 'B', color: '#6b4eff' },
+  ];
+  let settleDraft = null;
+
+  function settleMethodFromFlow(flow) {
+    const raw = String(flow?.clientPayment?.method || flow?.settlement?.method || 'gcash');
+    if (raw === 'cash') return 'cash';
+    if (raw === 'gcash' || raw === 'maya') return 'gcash';
+    if (raw === 'bank' || raw === 'bdo' || raw === 'bpi' || raw === 'pnb' || raw === 'metrobank') return 'bank';
+    return 'gcash';
+  }
+
+  function settleStepsHtml(step) {
+    const item = (number, label) => {
+      const done = number < step;
+      const on = number === step;
+      const mark = done ? '<i class="fas fa-check"></i>' : String(number);
+      return `<div class="settle-step${done ? ' is-done' : ''}${on ? ' is-on' : ''}"><span class="settle-num">${mark}</span>${label}</div>`;
+    };
+    const line = (done) => `<span class="settle-line${done ? ' is-done' : ''}"></span>`;
+    return `${item(1, 'Review')}${line(step > 1)}${item(2, 'Pay')}${line(step > 2)}${item(3, 'Done')}`;
+  }
+
+  function closeSettlement() {
+    const modal = document.getElementById('settlePayModal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function renderSettlement() {
+    if (!settleDraft) return;
+    const step = settleDraft.step;
+    const settlement = settleDraft.flow.settlement || {};
+    const method = SETTLE_METHODS.find((item) => item.id === settleDraft.method) || SETTLE_METHODS[0];
+    const agreed = settleMethodFromFlow(settleDraft.flow);
+    document.getElementById('settleStep1').hidden = step !== 1;
+    document.getElementById('settleStep2').hidden = step !== 2;
+    document.getElementById('settleStep3').hidden = step !== 3;
+    ['settleSteps1', 'settleSteps2', 'settleSteps3'].forEach((id) => {
+      const node = document.getElementById(id);
+      if (node) node.innerHTML = settleStepsHtml(step);
+    });
+    const review = document.getElementById('settleReview');
+    if (review && step === 1) {
+      const days = settlement.days === 1 ? 'day' : 'days';
+      review.innerHTML = `
+        <div class="settle-jobline"><strong>${escapeHtml(settleDraft.title)}</strong><span class="settle-agency">${escapeHtml(settleDraft.agency)}</span></div>
+        <div class="settle-row"><span>Worker wages<small>${settlement.workers} workers × ${payPeso(settlement.daily)} × ${settlement.days} ${days}</small></span><b>${payPeso(settlement.wages)}</b></div>
+        <div class="settle-row"><span>FarmEZ service fee</span><b>${payPeso(settlement.fee)}</b></div>
+        <div class="settle-due"><span>Amount due</span><span>${payPeso(settlement.total)}</span></div>`;
+    }
+    const lead = document.getElementById('settlePayLead');
+    if (lead) lead.textContent = `Pay ${settleDraft.agency}`;
+    const methods = document.getElementById('settleMethods');
+    if (methods && step === 2) {
+      methods.innerHTML = SETTLE_METHODS.map((item) => `
+        <button type="button" class="settle-method${item.id === settleDraft.method ? ' is-selected' : ''}" data-settle-method="${item.id}">
+          <span class="settle-mark" style="background:${item.color}">${escapeHtml(item.mark)}</span>
+          <span class="settle-method-copy"><strong>${escapeHtml(item.name)}${item.id === agreed ? '<em class="settle-agreed">Agreed method</em>' : ''}</strong><small>${escapeHtml(item.note)}</small></span>
+          <span class="settle-radio"></span>
+        </button>`).join('');
+    }
+    const total = document.getElementById('settleTotal');
+    if (total) total.innerHTML = `<span>Total to pay</span><strong>${payPeso(settlement.total)}</strong>`;
+    const payBtn = document.getElementById('settlePay');
+    if (payBtn) payBtn.textContent = `Pay ${payPeso(settlement.total)} with ${method.name}`;
+    const sent = document.getElementById('settleSentLead');
+    if (sent) sent.textContent = `We've notified ${settleDraft.agency}. Your receipt is saved.`;
+    const receipt = document.getElementById('settleReceipt');
+    if (receipt && step === 3) {
+      const saved = settlement.receipt;
+      receipt.innerHTML = `
+        ${saved?.id && settleDraft.showReceiptId ? `<div class="settle-row"><span>Receipt</span><b>${escapeHtml(saved.id)}</b></div>` : ''}
+        <div class="settle-row"><span>Job</span><b>${escapeHtml(settleDraft.title)}</b></div>
+        <div class="settle-row"><span>Paid to</span><b>${escapeHtml(settleDraft.agency)}</b></div>
+        <div class="settle-row"><span>Method</span><b>${escapeHtml(method.name)}</b></div>
+        <div class="settle-due"><span>Total paid</span><span>${payPeso(settlement.total)}</span></div>`;
+    }
+  }
+
   function openSettlement(job) {
     const Flow = flowApi();
     const flow = Flow && job?.agencyId ? Flow.getFlow(job.id, job.agencyId) : null;
@@ -1911,58 +1993,73 @@
     try {
       Flow.confirmOwnerCompletion(flow);
     } catch (err) {
-      return Swal.fire('Not completed', err.message || 'The agency marks the job completed first.', 'info');
+      return Swal.fire('Not ready', err.message || 'Deploy workers before opening payment.', 'info');
     }
+    settleDraft = {
+      flow,
+      job,
+      title: flow.jobTitle || job.title || 'Job',
+      agency: flow.agencyName || job.agencyName || 'the agency',
+      method: settleMethodFromFlow(flow),
+      step: flow.settlement?.paidAt ? 3 : 1,
+      showReceiptId: false,
+    };
+    renderSettlement();
+    const modal = document.getElementById('settlePayModal');
+    if (modal) modal.style.display = 'flex';
+  }
+
+  function submitSettlementPayment() {
+    if (!settleDraft?.flow) return;
+    const Flow = flowApi();
+    const method = SETTLE_METHODS.find((item) => item.id === settleDraft.method) || SETTLE_METHODS[0];
+    try {
+      Flow.recordOwnerPayment(settleDraft.flow, { method: method.id, methodLabel: method.name });
+    } catch (err) {
+      Swal.fire('Could not pay', err.message || 'Try again.', 'error');
+      return;
+    }
+    const settlement = settleDraft.flow.settlement;
+    if (settlement && !settlement.receipt) {
+      const stamp = new Date();
+      const tail = String(settleDraft.flow.id || settleDraft.flow.jobId || 'JOB').replace(/[^a-z0-9]/gi, '').slice(-6).toUpperCase() || 'JOB';
+      settlement.receipt = {
+        id: `FEZ-${stamp.getFullYear()}${String(stamp.getMonth() + 1).padStart(2, '0')}${String(stamp.getDate()).padStart(2, '0')}-${tail}`,
+        issuedAt: stamp.toISOString(),
+        total: settlement.total,
+        wages: settlement.wages,
+        fee: settlement.fee,
+        methodLabel: method.name,
+        jobTitle: settleDraft.title,
+        agencyName: settleDraft.agency,
+      };
+      Flow.upsertFlow(settleDraft.flow);
+    }
+    settleDraft.step = 3;
+    renderSettlement();
     syncJobsFromFlow();
     persistAll();
     renderAll();
-    const settlement = flow.settlement || {};
-    const canPay = settlement.status === 'summary' && !settlement.paidAt;
-    const methods = Flow.PAY_METHOD_LABELS || {};
-    const methodChoices = Object.keys(methods).map((id) => `<option value="${id}">${escapeHtml(methods[id])}</option>`).join('');
-    const lines = `
-      <div style="text-align:left;font-size:14px;line-height:1.7;">
-        <p style="margin:0 0 8px;"><strong>${escapeHtml(flow.jobTitle || job.title || 'Job')}</strong> · ${escapeHtml(flow.agencyName || job.agencyName || 'Agency')}</p>
-        <p style="margin:0;">${settlement.workers} workers × ${payPeso(settlement.daily)} × ${settlement.days} ${settlement.days === 1 ? 'day' : 'days'}</p>
-        <p style="margin:0;">Worker wages <strong>${payPeso(settlement.wages)}</strong></p>
-        <p style="margin:0;">FarmEZ fee <strong>${payPeso(settlement.fee)}</strong></p>
-        <p style="margin:8px 0 0;">Amount due <strong>${payPeso(settlement.total)}</strong></p>
-        <p style="margin:8px 0 0;">Payment method <strong>${escapeHtml(settlement.methodLabel || 'Choose below')}</strong></p>
-        ${settlement.receipt ? `<p style="margin:8px 0 0;">Receipt <strong>${escapeHtml(settlement.receipt.id)}</strong></p>` : ''}
-        ${settlement.status === 'awaiting_agency' ? '<p style="margin:8px 0 0;">Payment sent. The agency confirms it, then issues the receipt.</p>' : ''}
-        ${canPay && !settlement.method ? `<label style="display:block;margin-top:12px;">Agreed payment method<select id="settleMethod" class="swal2-input" style="margin:6px 0 0;">${methodChoices}</select></label>` : ''}
-      </div>`;
-    Swal.fire({
-      title: settlement.receipt ? 'Receipt' : 'Payment summary',
-      html: lines,
-      showCancelButton: canPay,
-      confirmButtonText: canPay ? `Pay ${payPeso(settlement.total)}` : 'Close',
-      cancelButtonText: 'Later',
-      confirmButtonColor: '#1f7b3e',
-      preConfirm: () => {
-        if (!canPay) return true;
-        const method = settlement.method || document.getElementById('settleMethod')?.value;
-        if (!method) {
-          Swal.showValidationMessage('Choose the payment method.');
-          return false;
-        }
-        return { method };
-      },
-    }).then((result) => {
-      if (!canPay || !result.isConfirmed || !result.value?.method) return;
-      const method = result.value.method;
-      try {
-        Flow.recordOwnerPayment(flow, { method, methodLabel: methods[method] || method });
-      } catch (err) {
-        Swal.fire('Could not pay', err.message || 'Try again.', 'error');
-        return;
+    addActivity(`Paid the agency for "${settleDraft.title}"`, 'fa-receipt');
+  }
+
+  function revertPreviewPayment() {
+    const flag = 'farmez_revert_payment_ui_20261110v';
+    try {
+      if (localStorage.getItem(flag)) return;
+    } catch (e) { return; }
+    const Flow = flowApi();
+    if (!Flow) return;
+    const client = getClientInfo();
+    (Flow.getFlowsForClient(client.id, client.name) || []).forEach((flow) => {
+      const settlement = flow.settlement;
+      if (!settlement) return;
+      if (settlement.paidAt || settlement.receipt || ['awaiting_agency', 'confirmed', 'paid'].includes(settlement.status)) {
+        delete flow.settlement;
+        Flow.upsertFlow(flow);
       }
-      syncJobsFromFlow();
-      persistAll();
-      renderAll();
-      addActivity(`Paid the agency for "${job.title}"`, 'fa-receipt');
-      Swal.fire('Payment sent', `${methods[method] || 'This method'} is recorded. The agency confirms the payment and generates the receipt.`, 'success');
     });
+    try { localStorage.setItem(flag, '1'); } catch (e) { /* ignore */ }
   }
 
   function renderDashboardContractsPreview() {
@@ -4518,6 +4615,34 @@
     });
     document.getElementById('paySubmitBtn')?.addEventListener('click', submitClientPayment);
     document.getElementById('payDoneBtn')?.addEventListener('click', closeClientPayment);
+    document.getElementById('settleLater')?.addEventListener('click', closeSettlement);
+    document.getElementById('settleClose')?.addEventListener('click', closeSettlement);
+    document.getElementById('settleDone')?.addEventListener('click', closeSettlement);
+    document.getElementById('settleContinue')?.addEventListener('click', () => {
+      if (!settleDraft) return;
+      settleDraft.step = 2;
+      renderSettlement();
+    });
+    document.getElementById('settleBack')?.addEventListener('click', () => {
+      if (!settleDraft) return;
+      settleDraft.step = 1;
+      renderSettlement();
+    });
+    document.getElementById('settlePay')?.addEventListener('click', submitSettlementPayment);
+    document.getElementById('settleReceiptBtn')?.addEventListener('click', () => {
+      if (!settleDraft) return;
+      settleDraft.showReceiptId = true;
+      renderSettlement();
+    });
+    document.getElementById('settleMethods')?.addEventListener('click', (e) => {
+      const button = e.target.closest('[data-settle-method]');
+      if (!button || !settleDraft) return;
+      settleDraft.method = button.dataset.settleMethod;
+      renderSettlement();
+    });
+    document.getElementById('settlePayModal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'settlePayModal') closeSettlement();
+    });
     document.getElementById('payMethodList')?.addEventListener('click', (e) => {
       const button = e.target.closest('[data-pay-method]');
       if (!button || !payDraft) return;
@@ -4954,6 +5079,7 @@
         syncAdminJobOverrides();
         renderSkillTags();
         bindGlobalActions();
+        revertPreviewPayment();
         window.FarmEZSupportTickets?.mountHelpTicketSection('clientHelpTicketMount', 'client');
         renderAll();
         window.clientPortalRefresh = async () => {

@@ -932,7 +932,7 @@
         .help-ticket-btn:hover { background: #145c2c; }
         @media (max-width: 1100px) { .agency-cards-grid, .analytics-grid { grid-template-columns: 1fr; } .messages-layout { grid-template-columns: 1fr; } .two-col-dashboard { grid-template-columns: 1fr; } .help-support-grid { grid-template-columns: 1fr; } }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110r">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110v">
 </head>
 <body>
 
@@ -1500,6 +1500,45 @@
     </div>
 </div>
 
+<div id="settlePayModal" class="modal" role="dialog" aria-labelledby="settleTitle">
+    <div class="settle-card">
+        <button type="button" class="settle-close" id="settleClose" aria-label="Close"><i class="fas fa-times"></i></button>
+        <div id="settleStep1">
+            <h2 id="settleTitle">Review payment</h2>
+            <p class="settle-sub">Check the details before you pay</p>
+            <div class="settle-steps" id="settleSteps1"></div>
+            <div class="settle-sheet" id="settleReview"></div>
+            <div class="settle-actions">
+                <button type="button" class="settle-later" id="settleLater">Later</button>
+                <button type="button" class="settle-go" id="settleContinue">Continue <i class="fas fa-arrow-right"></i></button>
+            </div>
+        </div>
+        <div id="settleStep2" hidden>
+            <h2>Choose how to pay</h2>
+            <p class="settle-sub" id="settlePayLead"></p>
+            <div class="settle-steps" id="settleSteps2"></div>
+            <p class="settle-kicker">Payment method</p>
+            <div id="settleMethods"></div>
+            <div class="settle-total" id="settleTotal"></div>
+            <div class="settle-actions">
+                <button type="button" class="settle-later" id="settleBack"><i class="fas fa-arrow-left"></i> Back</button>
+                <button type="button" class="settle-go" id="settlePay"></button>
+            </div>
+        </div>
+        <div id="settleStep3" hidden>
+            <div class="settle-steps settle-steps-done" id="settleSteps3"></div>
+            <div class="settle-hero"><i class="fas fa-check"></i></div>
+            <h2 class="settle-sent">Payment sent</h2>
+            <p class="settle-sub settle-center" id="settleSentLead"></p>
+            <div class="settle-sheet" id="settleReceipt"></div>
+            <div class="settle-actions">
+                <button type="button" class="settle-later" id="settleReceiptBtn">Receipt</button>
+                <button type="button" class="settle-go" id="settleDone">Done</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <div id="clientPayModal" class="modal" role="dialog" aria-labelledby="payTitle">
     <div class="pay-phone">
         <div class="pay-top">
@@ -1582,7 +1621,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/client-verified-portal.js?v=20261110u"></script>
+<script src="js/client-verified-portal.js?v=20261110v"></script>
     <script src="js/farmez-place-map.js?v=20261028aa"></script>
     <script src="js/client-verified-dashboard.boot.js?v=20261106p"></script>
 </body>
