@@ -2636,7 +2636,7 @@
 
     const byService = buildJobsByServiceSeries(jobs);
     const overTime = buildRequestsOverTimeSeries(jobs, 6);
-    const palette = ['#1f7b3e', '#2d9f55', '#f0a500', '#3b82f6', '#8b5cf6', '#ef4444', '#14b8a6', '#64748b'];
+    const palette = ['#0f4b2b', '#1f7b3e', '#3d9a5c', '#6fbf86', '#a8d7b8', '#d7eee0', '#eef6f1', '#6f9a7c'];
 
     renderOrUpdateChart('jobsByService', 'anJobsByServiceChart', {
       type: 'doughnut',
@@ -2652,7 +2652,7 @@
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
-          legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } },
+          legend: { position: 'bottom', labels: { boxWidth: 12, color: '#3d5246', font: { size: 11 } } },
         },
       },
     });
@@ -2675,12 +2675,27 @@
         responsive: true,
         maintainAspectRatio: false,
         plugins: { legend: { display: false } },
-        scales: {
-          y: { beginAtZero: true, ticks: { stepSize: 1, precision: 0 } },
-        },
+        scales: chartScaleOptions(),
       },
     });
 
+  }
+
+  function chartScaleOptions() {
+    const tick = { color: '#6f9a7c', font: { size: 11 } };
+    return {
+      x: {
+        ticks: tick,
+        grid: { display: false },
+        border: { color: '#e8f0e4' },
+      },
+      y: {
+        beginAtZero: true,
+        ticks: { ...tick, stepSize: 1, precision: 0 },
+        grid: { color: '#e8f0e4' },
+        border: { color: '#e8f0e4' },
+      },
+    };
   }
 
   function renderDashboardTrendChart() {
@@ -2720,9 +2735,7 @@
         responsive: true,
         maintainAspectRatio: false,
         plugins: { legend: { display: false } },
-        scales: {
-          y: { beginAtZero: true, ticks: { stepSize: 1, precision: 0 } },
-        },
+        scales: chartScaleOptions(),
       },
     });
   }
