@@ -786,6 +786,9 @@
       });
       const extras = local.filter((worker) => !remoteIds.has(String(worker.id)) && !SAMPLE_WORKER_IDS.has(String(worker.id)));
       state.workers = merged.concat(extras);
+      // #region agent log
+      fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'C',location:'agency-verified-portal.js:hydrate',message:'remote roster merged',data:{remote:remoteWorkers.length,local:local.length,merged:state.workers.length,deployed:state.workers.filter((w)=>w.status==='Deployed').length,withDeployment:state.workers.filter((w)=>w.deployment&&w.deployment.flowId).length},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
     }
     state.rosterReady = true;
     renderAll();
@@ -979,7 +982,11 @@
     const Flow = flowApi();
     if (!Flow?.getFlowsForAgency) return;
     const closed = new Set(['rated_archived', 'rejected', 'terminated_by_parties']);
-    Flow.getFlowsForAgency(getAgencyDisplayName(), getAgencyId()).forEach((flow) => {
+    const agencyFlows = Flow.getFlowsForAgency(getAgencyDisplayName(), getAgencyId());
+    // #region agent log
+    fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'B',location:'agency-verified-portal.js:syncRoster',message:'agency jobs checked for deployed crew',data:{jobs:agencyFlows.map((flow)=>({id:flow.id,flowStatus:flow.flowStatus||'',depStatus:flow.deployment?.status||'',workerIds:(flow.deployment?.workerIds||[]).length,tracks:(flow.deployment?.workerTracks||[]).length,active:flowCrewIsActive(flow)}))},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
+    agencyFlows.forEach((flow) => {
       if (!flow || closed.has(String(flow.flowStatus || ''))) return;
       const dep = flow.deployment || {};
       const tracks = Array.isArray(dep.workerTracks) ? dep.workerTracks : [];
@@ -999,6 +1006,9 @@
       });
       people.forEach((row) => {
         const worker = findRosterWorker(row.workerId, row.name);
+        // #region agent log
+        if (!worker) fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'B',location:'agency-verified-portal.js:syncRoster',message:'deployed crew id did not match a worker',data:{flowId:flow.id,flowStatus:flow.flowStatus,depStatus:dep.status,workerId:String(row.workerId||''),rosterIds:(state.workers||[]).slice(0,12).map((w)=>String(w.id))},timestamp:Date.now()})}).catch(()=>{});
+        // #endregion
         if (!worker || worker.status === 'Inactive') return;
         if (worker.deployment?.flowId && String(worker.deployment.flowId) !== String(flow.id) && (worker.status === 'Deployed' || worker.status === 'Unavailable')) return;
         const previous = worker.deployment || {};
@@ -1104,6 +1114,12 @@
     return status === 'job_completed' || status === 'rated_archived' || dep === 'completed';
   }
 
+  function flowHasCrew(flow) {
+    const ids = flow?.deployment?.workerIds || [];
+    const tracks = flow?.deployment?.workerTracks || [];
+    return ids.length > 0 || tracks.length > 0;
+  }
+
   function flowCrewIsActive(flow) {
     if (!flow) return false;
     const status = String(flow.flowStatus || '');
@@ -1141,6 +1157,9 @@
       const ended = !flow || ['job_completed', 'rated_archived', 'terminated_by_parties', 'rejected'].includes(flowStatus)
         || ['completed', 'released'].includes(String(flow?.deployment?.status || ''));
       if (ended) {
+        // #region agent log
+        fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'A',location:'agency-verified-portal.js:release',message:'cleared worker because job looked ended',data:{workerId:String(worker.id),priorStatus:worker.status,flowFound:!!flow,flowStatus,depStatus:String(flow?.deployment?.status||'')},timestamp:Date.now()})}).catch(()=>{});
+        // #endregion
         if (worker.status !== 'Inactive') worker.status = worker.status === 'Unavailable' ? 'Unavailable' : 'Available';
         if (worker.status === 'Unavailable') worker.statusBeforeLeave = 'Available';
         worker.deployment = null;
@@ -1148,6 +1167,9 @@
         return;
       }
       if (flowIsDeployed(flow)) return;
+      // #region agent log
+      fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'A',location:'agency-verified-portal.js:release-not-deployed',message:'cleared worker because flow was not deployed',data:{workerId:String(worker.id),priorStatus:worker.status,flowStatus,depStatus:String(flow?.deployment?.status||''),active:typeof flowCrewIsActive==='function'?flowCrewIsActive(flow):null},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       if (worker.status === 'Deployed' || worker.status === 'Assigned') worker.status = 'Available';
       else if (worker.statusBeforeLeave === 'Deployed' || worker.statusBeforeLeave === 'Assigned') worker.statusBeforeLeave = 'Available';
       worker.deployment = null;
@@ -1479,7 +1501,7 @@
     if ((status === F?.OFFER_CONFIRMED || status === F?.WORKERS_CONFIRMED) && !hasContract) {
       return `<button type="button" class="btn-outline-sm btn-accept" data-action="upload-contract-request" data-id="${id}">Release contract</button>`;
     }
-    if (clientAgreed && status !== F?.WORKERS_DEPLOYED && status !== F?.JOB_IN_PROGRESS && status !== F?.JOB_COMPLETED && status !== F?.EXTENSION_PENDING) {
+    if (!flowHasCrew(flow) && status !== F?.JOB_COMPLETED && (clientAgreed || status === F?.JOB_IN_PROGRESS || status === F?.WORKERS_DEPLOYED || status === F?.EXTENSION_PENDING)) {
       return `<button type="button" class="btn-outline-sm btn-accept" data-action="confirm-deploy" data-id="${id}">Deploy workers</button>`;
     }
     if (status === F?.WORKERS_DEPLOYED || status === F?.JOB_IN_PROGRESS || status === F?.EXTENSION_PENDING || record.status === 'Workers Deployed' || record.status === 'Job In Progress') {
@@ -1606,7 +1628,8 @@
     const isInProgress = fs === F?.JOB_IN_PROGRESS || r.status === 'Job In Progress' || r.status === 'In Progress';
     const isCompleted = fs === F?.JOB_COMPLETED || r.status === 'Completed';
     const clientAgreed = !!flow?.contract?.eSign?.client?.name || fs === F?.AGREEMENT_CONFIRMED;
-    const canDeploy = clientAgreed && !isDeployed && !isInProgress && !isCompleted;
+    const hasCrew = flowHasCrew(flow);
+    const canDeploy = clientAgreed && !isCompleted && !hasCrew;
     const isExtPending = fs === F?.EXTENSION_PENDING || /extension pending/i.test(r.status || '');
     const contractReady = Flow?.contractUploadAllowed?.(flow) && !isCompleted;
     const hasContract = !!flow?.contract?.fileName;
@@ -1618,7 +1641,7 @@
       actionHtml += btn('upload-contract-request', 'Release contract', 'btn-accept');
     }
     if (canDeploy) actionHtml += btn('confirm-deploy', 'Deploy workers', 'btn-accept');
-    if (isDeployed || isInProgress || isExtPending) actionHtml += `<button type="button" class="btn-outline-sm" disabled>Workers deployed</button>`;
+    if (hasCrew && (isDeployed || isInProgress || isExtPending)) actionHtml += `<button type="button" class="btn-outline-sm" disabled>Workers deployed</button>`;
     if (contractReady && !hasContract && !isIncoming && !isApproved) actionHtml += btn('upload-contract-request', 'Release contract');
     if (contractReady && hasContract && !clientAgreed && (fs === F?.REVISION_REQUESTED || fs === F?.CONTRACT_PENDING || isOfferConfirmed || isWorkersConfirmed)) {
       actionHtml += btn('upload-contract-request', 'Update contract');
@@ -1686,8 +1709,7 @@
     const skills = requestSkillNames(record).join(', ') || record.workType || 'this job';
     const years = Number(record.experienceYears) || 0;
     const note = `<p class="match-crew-note">Type of work: ${escapeHtml(record.workType || '—')}. Skills: ${escapeHtml(skills)}. Daily rate: ${pay}. Experience wanted: ${years} ${years === 1 ? 'year' : 'years'}.</p>`;
-    const alreadyDeployed = ['workers_deployed', 'job_in_progress', 'extension_pending', 'job_completed'].includes(String(record.flowStatus || ''))
-      || /workers deployed|job in progress|completed/i.test(String(record.status || ''));
+    const alreadyDeployed = flowHasCrew(flowApi()?.getFlowById(record.flowId || record.id) || record);
     const head = alreadyDeployed
       ? `<div class="match-crew-head"><button type="button" class="btn-outline-sm" disabled>Workers deployed</button></div>`
       : `<div class="match-crew-head"><button type="button" class="btn-outline-sm btn-accept" data-action="deploy-matched">Deploy workers</button></div>`;
@@ -1713,6 +1735,7 @@
   }
 
   function jobOnCrew(flow, record) {
+    if (!flowHasCrew(flow)) return false;
     const status = String(flow?.flowStatus || record?.flowStatus || '');
     if (['workers_deployed', 'job_in_progress', 'extension_pending', 'job_completed'].includes(status)) return true;
     return /workers deployed|job in progress|completed/i.test(String(record?.status || ''));
@@ -2738,6 +2761,7 @@
       if (worker) publishEditedWorker(worker);
     });
 
+    const keepProgress = flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS;
     Flow.deployWorkers(flow, {
       workersAssigned: ids.length,
       workerIds: ids,
@@ -2747,6 +2771,9 @@
       agencyContactPerson: document.getElementById('deployContactPerson')?.value?.trim() || state.profile.repName,
       agencyContactPhone: document.getElementById('deployContactPhone')?.value?.trim() || state.profile.phone,
     });
+    if (keepProgress && flow.contract) {
+      Flow.updateJobStatus(flow, 'job_in_progress');
+    }
 
     let asg = state.assignments.find((a) => a.requestId === flow.id || a.requestId === flow.jobId);
     if (!asg) {
@@ -2759,6 +2786,9 @@
     }
 
     persistAll();
+    // #region agent log
+    fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'A',location:'agency-verified-portal.js:confirmDeploy',message:'deploy finished',data:{flowId:flow.id,flowStatus:flow.flowStatus,depStatus:flow.deployment?.status||'',workerIds:(flow.deployment?.workerIds||[]).map(String),matched:ids.map((id)=>{const w=findWorkerById(id);return {id:String(id),found:!!w,status:w?.status||'',flowId:w?.deployment?.flowId||''};})},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
     closeDeployModal();
     syncRequestsFromFlow();
     renderAll();
@@ -2910,6 +2940,9 @@
     if (rangeFrom || rangeTo) {
       rows = rows.filter((worker) => workerMatchesWorkDates(worker, rangeFrom, rangeTo));
     }
+    // #region agent log
+    fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'D',location:'agency-verified-portal.js:renderWorkerPool',message:'worker list after deploy sync',data:{filter:state.workerStatusFilter,rangeFrom,rangeTo,total:(state.workers||[]).length,shown:rows.length,counts:(state.workers||[]).reduce((acc,w)=>{const k=w.status||'';acc[k]=(acc[k]||0)+1;return acc;},{}),sample:(state.workers||[]).slice(0,8).map((w)=>({id:String(w.id),status:w.status,flowId:w.deployment?.flowId||'',onJob:workerIsOnDeployedJob(w)}))},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
     const emptyMsg = !state.workers.length
       ? 'No workers yet.'
       : 'No workers match this filter.';
@@ -4291,11 +4324,13 @@
       confirmOfferWithClient(flow.id);
       return;
     }
-    const deployed = flow.flowStatus === Flow.FLOW.WORKERS_DEPLOYED
+    const deployed = flowHasCrew(flow) && (flow.flowStatus === Flow.FLOW.WORKERS_DEPLOYED
       || flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS
-      || flow.flowStatus === Flow.FLOW.JOB_COMPLETED;
+      || flow.flowStatus === Flow.FLOW.JOB_COMPLETED);
     if (deployed) return;
-    const clientAgreed = !!flow.contract?.eSign?.client?.name || flow.flowStatus === Flow.FLOW.AGREEMENT_CONFIRMED;
+    const clientAgreed = !!flow.contract?.eSign?.client?.name || flow.flowStatus === Flow.FLOW.AGREEMENT_CONFIRMED
+      || flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS
+      || flow.flowStatus === Flow.FLOW.WORKERS_DEPLOYED;
     if (!clientAgreed) {
       if (flow.flowStatus === Flow.FLOW.OFFER_CONFIRMED || flow.flowStatus === Flow.FLOW.WORKERS_CONFIRMED) {
         return Swal.fire('Release the contract', 'The client confirmed. Release the contract, then deploy after they agree.', 'info');
@@ -4309,11 +4344,13 @@
     const Flow = flowApi();
     const flow = resolveRequestFlow(state.activeDetailFlowId, true);
     if (!flow || !Flow) return Swal.fire('Select request', 'Open a client request first.', 'warning');
-    const deployed = flow.flowStatus === Flow.FLOW.WORKERS_DEPLOYED
+    const deployed = flowHasCrew(flow) && (flow.flowStatus === Flow.FLOW.WORKERS_DEPLOYED
       || flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS
-      || flow.flowStatus === Flow.FLOW.JOB_COMPLETED;
+      || flow.flowStatus === Flow.FLOW.JOB_COMPLETED);
     if (deployed) return Swal.fire('Already deployed', 'Workers are already on this job.', 'info');
-    const clientAgreed = !!flow.contract?.eSign?.client?.name || flow.flowStatus === Flow.FLOW.AGREEMENT_CONFIRMED;
+    const clientAgreed = !!flow.contract?.eSign?.client?.name || flow.flowStatus === Flow.FLOW.AGREEMENT_CONFIRMED
+      || flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS
+      || flow.flowStatus === Flow.FLOW.WORKERS_DEPLOYED;
     if (!clientAgreed) {
       return Swal.fire('Not ready', 'Chat with the client and release the contract first. Deploy after they sign it. The signed agreement shows in Contract Vault.', 'info');
     }

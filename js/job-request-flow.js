@@ -838,9 +838,12 @@
 
     const dep = flow.deployment || {};
     job.offer = flow.offer || null;
-    job.workersAssigned = dep.workersAssigned || 0;
-    if (dep.status === 'scheduled' || dep.status === 'deployed') {
-      job.deploymentStatus = `${dep.workersAssigned} worker(s) assigned · ${dep.startDate ? 'Starts ' + dep.startDate : 'Scheduled'}`;
+    const assigned = Math.max(Number(dep.workersAssigned) || 0, (dep.workerIds || []).length);
+    job.workersAssigned = assigned;
+    if (dep.status === 'scheduled' || dep.status === 'deployed' || dep.status === 'in_progress' || flow.flowStatus === FLOW.WORKERS_DEPLOYED || flow.flowStatus === FLOW.JOB_IN_PROGRESS) {
+      job.deploymentStatus = assigned
+        ? `${assigned} worker(s) deployed`
+        : 'No workers saved on this job yet';
     } else if (dep.status === 'not_assigned' || flow.flowStatus === FLOW.WORKERS_CONFIRMED || flow.flowStatus === FLOW.OFFER_CONFIRMED) {
       job.deploymentStatus = 'Not yet deployed';
     } else if (flow.flowStatus === FLOW.AGREEMENT_CONFIRMED) {
