@@ -1576,11 +1576,13 @@
       <div><dt>Status</dt><dd><span class="status-badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span></dd></div>
       <div style="grid-column:1/-1;"><dt>Skills</dt><dd>${escapeHtml((r.skills || []).join(', ') || r.workType)}</dd></div>`;
     if (notes) notes.innerHTML = r.notes ? `<strong>Client notes:</strong> ${escapeHtml(r.notes)}` : '';
-    const crew = document.getElementById('requestMatchCrew');
-    if (crew) crew.innerHTML = matchingWorkersHtml(r);
-
     const F = Flow?.FLOW;
     const fs = flow?.flowStatus || r.flowStatus || (Flow ? Flow.legacyAgencyStatusToFlow(r.status) : null);
+    const onCrew = jobOnCrew(flow, r);
+    const heading = document.getElementById('requestMatchHeading');
+    if (heading) heading.textContent = onCrew ? 'Info and progress' : 'Matching workers';
+    const crew = document.getElementById('requestMatchCrew');
+    if (crew) crew.innerHTML = onCrew && flow ? jobProgressHtml(flow, r) : matchingWorkersHtml(r);
     const detailId = escapeHtml(state.activeDetailFlowId);
     const btn = (act, label, cls) => `<button type="button" class="btn-outline-sm${cls ? ' ' + cls : ''}" data-action="${act}" data-id="${detailId}" ${!isAgencyVerified() ? 'disabled' : ''}>${label}</button>`;
     let actionHtml = btn('chat-request', 'Chat with Client');
@@ -1697,6 +1699,64 @@
       </label>`;
     }).join('');
     return `${head}${note}${cards}`;
+  }
+
+  function jobOnCrew(flow, record) {
+    const status = String(flow?.flowStatus || record?.flowStatus || '');
+    if (['workers_deployed', 'job_in_progress', 'extension_pending', 'job_completed'].includes(status)) return true;
+    return /workers deployed|job in progress|completed/i.test(String(record?.status || ''));
+  }
+
+  function dateInputValue(value) {
+    const match = String(value || '').match(/^(\d{4}-\d{2}-\d{2})/);
+    return match ? match[1] : '';
+  }
+
+  function jobProgressHtml(flow, record) {
+    const done = String(flow?.flowStatus || '') === 'job_completed' || /completed/i.test(String(record?.status || ''));
+    const ids = flow?.deployment?.workerIds || [];
+    const workers = ids.map((id) => {
+      const worker = findWorkerById(id);
+      const bucket = worker ? workerStatusBucket(worker) : 'Deployed';
+      let stateLabel = 'Ongoing';
+      if (done) stateLabel = 'Completed';
+      else if (bucket === 'Unavailable' || bucket === 'Inactive') stateLabel = bucket;
+      return { id, worker, stateLabel, reason: worker?.unavailableReason || '' };
+    });
+    const names = workers.map((item) => item.worker?.fullName || item.id).join(', ') || 'None yet';
+    const flowId = escapeHtml(flow?.id || record?.flowId || record?.id || '');
+    const rows = workers.map((item) => {
+      const name = item.worker?.fullName || item.id;
+      const sick = !done && item.stateLabel !== 'Unavailable' && item.stateLabel !== 'Inactive'
+        ? `<button type="button" class="btn-outline-sm" data-action="mark-worker-unavailable" data-id="${escapeHtml(item.id)}" data-flow="${flowId}">Unavailable</button>`
+        : '';
+      return `<div class="job-progress-worker">
+        <div><strong>${escapeHtml(name)}</strong><span>${escapeHtml(item.stateLabel)}${item.reason ? ` · ${escapeHtml(item.reason)}` : ''}</span></div>
+        ${sick}
+      </div>`;
+    }).join('') || '<p class="match-worker-empty">No workers are on this job yet.</p>';
+    const dateControls = done ? '' : `<div class="job-date-row">
+      <label>Start date<input type="date" id="progressStartDate" value="${escapeHtml(dateInputValue(flow?.startDate || record?.startDate))}"></label>
+      <label>End date<input type="date" id="progressEndDate" value="${escapeHtml(dateInputValue(flow?.endDate || flow?.deployment?.endDate || record?.endDate))}"></label>
+      <button type="button" class="btn-outline-sm" data-action="save-job-dates" data-id="${flowId}">Change date</button>
+    </div>`;
+    const complete = done ? '' : `<button type="button" class="btn-outline-sm btn-accept" data-action="mark-completed" data-id="${flowId}">Completed</button>`;
+    return `<div class="job-progress-sheet">
+      <dl class="job-progress-facts">
+        <div><dt>Request ID</dt><dd>${escapeHtml(shortRequestCode(record))}</dd></div>
+        <div><dt>Client</dt><dd>${escapeHtml(record.clientName || '—')}</dd></div>
+        <div><dt>Job title</dt><dd>${escapeHtml(record.jobTitle || '—')}</dd></div>
+        <div><dt>Work type</dt><dd>${escapeHtml(record.workType || '—')}</dd></div>
+        <div><dt>Location</dt><dd>${locationHtml(record)}</dd></div>
+        <div><dt>Daily rate</dt><dd>${formatPesoRate(record.hourlyRate)}</dd></div>
+        <div><dt>Date</dt><dd>${escapeHtml(formatDate(record.startDate || record.dateNeeded))} – ${escapeHtml(formatDate(record.endDate) || '—')}</dd></div>
+        <div><dt>Time</dt><dd>${escapeHtml(formatClock(record.startTime) || '—')} – ${escapeHtml(formatClock(record.endTime) || '—')}</dd></div>
+      </dl>
+      <p class="match-crew-note">Workers deployed: ${escapeHtml(names)}. ${done ? 'This job is completed.' : 'Workers still on the job show as ongoing.'}</p>
+      ${rows}
+      ${dateControls}
+      <div class="match-crew-head">${complete}</div>
+    </div>`;
   }
 
   function closeRequestDetailModal() {
@@ -4347,10 +4407,86 @@
           flowApi().updateJobStatus(flow, 'job_completed');
           (flow.deployment?.workerIds || []).forEach((wid) => {
             const w = findWorkerById(wid);
-            if (w) { w.status = 'Available'; w.deployment = null; }
+            if (w && w.status !== 'Inactive') {
+              w.status = w.status === 'Unavailable' ? 'Unavailable' : 'Available';
+              if (w.status === 'Unavailable') w.statusBeforeLeave = 'Available';
+              else w.deployment = null;
+            }
           });
-          syncRequestsFromFlow(); renderAll(); successPopup('Completed', 'Job marked completed. Client can confirm and rate.');
+          syncRequestsFromFlow();
+          renderAll();
+          if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
+          successPopup('Completed', 'This job is completed. The crew returns to Available, except workers you marked Unavailable.');
         }
+        return;
+      }
+      if (action === 'save-job-dates') {
+        const flow = resolveRequestFlow(id, true);
+        if (!flow) return;
+        const start = document.getElementById('progressStartDate')?.value || flow.startDate;
+        const end = document.getElementById('progressEndDate')?.value || flow.endDate;
+        if (start && end && end < start) return Swal.fire('Check the dates', 'The end date has to be on or after the start date.', 'warning');
+        flow.startDate = start || flow.startDate;
+        flow.endDate = end || flow.endDate;
+        flow.dateNeeded = flow.startDate || flow.dateNeeded;
+        if (flow.deployment) {
+          flow.deployment.startDate = flow.startDate;
+          flow.deployment.endDate = flow.endDate;
+        }
+        (flow.deployment?.workerIds || []).forEach((wid) => {
+          const worker = findWorkerById(wid);
+          if (!worker?.deployment) return;
+          worker.deployment.startDate = flow.startDate;
+          worker.deployment.endDate = flow.endDate;
+        });
+        flowApi()?.upsertFlow(flow);
+        syncRequestsFromFlow();
+        persistAll();
+        renderAll();
+        openRequestDetailModal(flow.id);
+        successPopup('Date changed', 'The job dates are updated for this crew.');
+        return;
+      }
+      if (action === 'mark-worker-unavailable') {
+        const worker = findWorkerById(id);
+        const flow = resolveRequestFlow(btn.dataset.flow, true);
+        if (!worker) return;
+        Swal.fire({
+          title: `Unavailable: ${worker.fullName || 'Worker'}`,
+          input: 'text',
+          inputValue: 'Sickness',
+          inputPlaceholder: 'Sickness, injury, or another reason',
+          showCancelButton: true,
+          confirmButtonText: 'Save',
+          confirmButtonColor: '#1f7b3e',
+          preConfirm: (value) => {
+            const reason = String(value || '').trim();
+            if (!reason) {
+              Swal.showValidationMessage('Enter why this worker is unavailable.');
+              return false;
+            }
+            return reason;
+          },
+        }).then((res) => {
+          if (!res.isConfirmed || !res.value) return;
+          if (worker.deployment) worker.statusBeforeLeave = 'Deployed';
+          worker.status = 'Unavailable';
+          worker.unavailableReason = res.value;
+          if (flow) {
+            const tracks = ensureWorkerTracks(flow).map((row) => (
+              String(row.workerId) === String(worker.id)
+                ? { ...row, status: 'Delayed', note: res.value, unavailableReason: res.value }
+                : row
+            ));
+            flow.deployment.workerTracks = tracks;
+            flowApi()?.upsertFlow(flow);
+          }
+          persistAll();
+          renderAll();
+          if (flow) openRequestDetailModal(flow.id);
+          successPopup('Unavailable', `${worker.fullName || 'This worker'} is unavailable. The other workers stay on the job.`);
+        });
+        return;
       }
       if (action === 'archive-request') {
         closeRequestDetailModal();
