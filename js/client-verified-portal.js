@@ -1880,9 +1880,14 @@
   }
 
   function crewPayButton(flow, job) {
-    if (!flow || !['job_completed', 'rated_archived'].includes(flow.flowStatus)) return '';
+    if (!flow) return '';
     const settlement = flow.settlement;
     if (settlement?.paidAt || settlement?.receipt || ['awaiting_agency', 'confirmed', 'paid'].includes(settlement?.status)) return '';
+    const status = String(flow.flowStatus || '');
+    const deployed = ['workers_deployed', 'job_in_progress', 'extension_pending', 'job_completed', 'rated_archived', 'workers-deployed'].includes(status)
+      || ['deployed', 'in_progress', 'completed'].includes(String(flow.deployment?.status || ''))
+      || (Array.isArray(flow.deployment?.workerIds) && flow.deployment.workerIds.length > 0);
+    if (!deployed) return '';
     const label = settlement?.ownerConfirmedAt ? 'Pay agency' : 'Payment needed';
     return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${escapeHtml(job?.id || flow.jobId)}">${label}</button>`;
   }
@@ -4440,7 +4445,7 @@
             <h3 style="color:#0f4b2b;margin:0;">${escapeHtml(flow.agencyName || 'Agency')}</h3>
             <p style="font-size:13px;color:#6f9a7c;margin:4px 0 12px;">${escapeHtml(flow.jobTitle || 'Job')} · ${escapeHtml(label)}</p>
           </div>
-          ${payButton}
+          ${payButton ? `<div style="margin:0 0 12px;">${payButton}</div>` : ''}
         </div>
         <div class="jobs-table-wrap"><table class="jobs-table crew-table"><thead><tr><th>Worker</th><th>Contact</th><th>ID</th><th>Skills</th><th>Location</th><th>From</th><th>To</th><th>Clock in</th><th>Clock out</th><th>Work status</th><th>Today</th></tr></thead><tbody>${rows}</tbody></table></div>
       </div>`;

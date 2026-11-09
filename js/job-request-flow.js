@@ -1484,8 +1484,17 @@
 
   function confirmOwnerCompletion(record) {
     if (!record) throw new Error('This job could not be found.');
+    const deployed = [
+      FLOW.WORKERS_DEPLOYED,
+      FLOW.JOB_IN_PROGRESS,
+      FLOW.EXTENSION_PENDING,
+      FLOW.JOB_COMPLETED,
+      FLOW.RATED_ARCHIVED,
+    ].includes(record.flowStatus)
+      || ['deployed', 'in_progress', 'completed'].includes(String(record.deployment?.status || ''))
+      || (Array.isArray(record.deployment?.workerIds) && record.deployment.workerIds.length > 0);
+    if (!deployed) throw new Error('Deploy workers before opening payment.');
     const done = record.flowStatus === FLOW.JOB_COMPLETED || record.flowStatus === FLOW.RATED_ARCHIVED;
-    if (!done) throw new Error('The agency marks the job completed before you confirm it.');
     const prior = record.settlement || {};
     const already = !!prior.ownerConfirmedAt;
     const locked = !!(prior.paidAt || prior.receipt);
@@ -1499,7 +1508,11 @@
       status: prior.status && prior.status !== 'awaiting_owner' ? prior.status : 'summary',
       ownerConfirmedAt: prior.ownerConfirmedAt || new Date().toISOString(),
     };
-    if (!already) settlementNote(record, 'Farm owner confirmed completion. Payment summary generated from the contract.');
+    if (!already) {
+      settlementNote(record, done
+        ? 'Farm owner confirmed completion. Payment summary generated from the contract.'
+        : 'Payment summary generated from the contract for the deployed crew.');
+    }
     return upsertFlow(record);
   }
 
