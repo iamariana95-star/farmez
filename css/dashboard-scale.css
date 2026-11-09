@@ -1547,19 +1547,33 @@
     color: #5a7f6a;
 }
 
-.crew-table .crew-skills {
-    max-width: 148px;
-    width: 148px;
-    white-space: normal;
-    line-height: 1.35;
-    vertical-align: top;
+.row-icons {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
 }
 
-.crew-table .crew-skills span {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+.row-icons .btn-icon {
+    margin: 0;
+}
+
+.crew-table .crew-skills {
+    max-width: 240px;
+    white-space: normal;
+    line-height: 1.4;
+    vertical-align: middle;
+}
+
+.crew-table .crew-skill-line {
+    display: inline;
+}
+
+.crew-table .crew-skills .btn-icon {
+    width: 28px;
+    height: 28px;
+    margin: 0 0 0 6px;
+    vertical-align: middle;
 }
 
 .crew-table th:last-child,

@@ -1480,17 +1480,18 @@
     const flow = Flow?.getFlowById(record.flowId || record.id);
     const hasContract = !!flow?.contract?.fileName;
     const clientAgreed = !!flow?.contract?.eSign?.client?.name || status === F?.AGREEMENT_CONFIRMED;
+    const icon = (action, glyph, label, extra) => contractIcon(action, glyph, label, `data-id="${id}"`, extra);
     if (status === F?.REQUEST_SENT || status === F?.WAITING || ['New Request', 'Under Review', 'Waiting'].includes(record.status)) {
-      return `<button type="button" class="btn-outline-sm btn-accept" data-action="approve-request" data-id="${id}">Approve request</button>`;
+      return `<span class="row-icons">${icon('approve-request', 'fa-check', 'Approve request', 'btn-accept')}</span>`;
     }
     if ((status === F?.OFFER_CONFIRMED || status === F?.WORKERS_CONFIRMED) && !hasContract) {
-      return `<button type="button" class="btn-outline-sm btn-accept" data-action="upload-contract-request" data-id="${id}">Release contract</button>`;
+      return `<span class="row-icons">${icon('upload-contract-request', 'fa-file-contract', 'Release contract', 'btn-accept')}</span>`;
     }
     if (!flowHasCrew(flow) && status !== F?.JOB_COMPLETED && (clientAgreed || status === F?.JOB_IN_PROGRESS || status === F?.WORKERS_DEPLOYED || status === F?.EXTENSION_PENDING)) {
-      return `<button type="button" class="btn-outline-sm btn-accept" data-action="confirm-deploy" data-id="${id}">Deploy workers</button>`;
+      return `<span class="row-icons">${icon('confirm-deploy', 'fa-user-check', 'Deploy workers', 'btn-accept')}</span>`;
     }
     if (status === F?.WORKERS_DEPLOYED || status === F?.JOB_IN_PROGRESS || status === F?.EXTENSION_PENDING || record.status === 'Workers Deployed' || record.status === 'Job In Progress') {
-      return `<button type="button" class="btn-outline-sm" data-action="open-progress" data-id="${id}">Open</button><button type="button" class="btn-outline-sm btn-accept" data-action="add-worker" data-id="${id}">Add worker</button>`;
+      return `<span class="row-icons">${icon('open-progress', 'fa-eye', 'Open progress')}${icon('add-worker', 'fa-user-plus', 'Add worker', 'btn-accept')}</span>`;
     }
     return '';
   }
@@ -3102,8 +3103,7 @@
         <td>${formatDate(a.startDate)}</td><td>${formatDate(a.endDate)}</td>
         <td><span class="status-badge ${statusClass(a.status)}">${escapeHtml(a.status)}</span></td>
         <td>
-          <button type="button" class="btn-outline-sm" data-action="open-progress" data-id="${escapeHtml(a.requestId || a.id)}">Open</button>
-          <button type="button" class="btn-outline-sm btn-accept" data-action="add-worker" data-id="${escapeHtml(a.requestId || a.id)}">Add worker</button>
+          <span class="row-icons">${contractIcon('open-progress', 'fa-eye', 'Open progress', `data-id="${escapeHtml(a.requestId || a.id)}"`)}${contractIcon('add-worker', 'fa-user-plus', 'Add worker', `data-id="${escapeHtml(a.requestId || a.id)}"`, 'btn-accept')}</span>
         </td>
       </tr>`).join('');
     if (tbody) tbody.innerHTML = rowHtml || '<tr><td colspan="9" class="empty-cell">No assignments match your search.</td></tr>';
@@ -3116,7 +3116,7 @@
           <td>${escapeHtml(a.location)}</td>
           <td><span class="status-badge ${statusClass(a.status)}">${escapeHtml(a.status)}</span></td>
           <td>${formatDate(a.startDate)}</td>
-          <td><button type="button" class="btn-outline-sm" data-action="open-progress" data-id="${escapeHtml(a.requestId || a.id)}">Open</button></td>
+          <td><span class="row-icons">${contractIcon('open-progress', 'fa-eye', 'Open progress', `data-id="${escapeHtml(a.requestId || a.id)}"`)}</span></td>
         </tr>`).join('') || '<tr><td colspan="7" class="empty-cell">No active assignments yet.</td></tr>';
     }
   }

@@ -4087,7 +4087,11 @@
     return source.map((row) => {
       const worker = findAgencyWorker(flow.agencyId, row.workerId);
       const ownSkills = [...new Set((Array.isArray(worker?.skills) ? worker.skills : []).map((skill) => String(skill).trim()).filter(Boolean))];
-      const skills = ownSkills.length ? ownSkills : postedSkills.slice(0, 2);
+      const skillKey = (skill) => String(skill).trim().toLowerCase();
+      const neededKeys = new Set(postedSkills.map(skillKey));
+      const forJob = ownSkills.filter((skill) => neededKeys.has(skillKey(skill)));
+      const otherSkills = ownSkills.filter((skill) => !neededKeys.has(skillKey(skill)));
+      const skills = forJob.length ? forJob : (ownSkills.length ? ownSkills : postedSkills);
       const chosen = latestAvailability(row.workerId, row.name || worker?.fullName, flow, row, worker);
       const agencyStatus = String(chosen.status || '').toLowerCase();
       const unavailable = agencyStatus === 'unavailable' || agencyStatus === 'inactive';
@@ -4104,8 +4108,8 @@
         id: row.workerId || worker?.id || '',
         name: row.name || worker?.fullName || row.workerId || 'Worker',
         contact: worker?.contact || worker?.phone || row.contact || row.phone || '',
-        skills: skills.slice(0, 2).join(', ') + (skills.length > 2 ? ` +${skills.length - 2}` : ''),
-        skillsFull: skills.join(', '),
+        skills: skills.join(', '),
+        otherSkills,
         location: workerPlace(worker, flow, job),
         fromDate: worker?.deployment?.startDate || fromDate,
         dueDate: worker?.deployment?.endDate || dueDate,
@@ -4257,7 +4261,7 @@
             <td>${escapeHtml(worker.name)}</td>
             <td>${escapeHtml(displayContact(worker.contact))}</td>
             <td>${escapeHtml(worker.id || '—')}</td>
-            <td class="crew-skills"><span title="${escapeHtml(worker.skillsFull || worker.skills || '')}">${escapeHtml(worker.skills || '—')}</span></td>
+            <td class="crew-skills"><span class="crew-skill-line">${escapeHtml(worker.skills || '—')}</span>${worker.otherSkills.length ? `<button type="button" class="btn-outline-sm btn-icon" data-action="worker-skills" data-name="${escapeHtml(worker.name)}" data-skills="${encodeURIComponent(worker.otherSkills.join('|'))}" title="Other skills" aria-label="Other skills"><i class="fas fa-ellipsis-h" aria-hidden="true"></i></button>` : ''}</td>
             <td>${placeCell(worker, flow, job)}</td>
             <td>${escapeHtml(formatDay(worker.fromDate))}</td>
             <td>${escapeHtml(formatDay(worker.dueDate))}</td>
@@ -4508,6 +4512,16 @@
       if (action === 'rate-agency') {
         const rateJob = state.jobs.find((j) => j.id === (jobId || state.activeJobId || state.viewingMatchJobId));
         openRateAgency(agencyId, btn.dataset.agencyName, rateJob);
+      }
+      if (action === 'worker-skills') {
+        const name = btn.dataset.name || 'Worker';
+        const list = decodeURIComponent(btn.dataset.skills || '').split('|').filter(Boolean);
+        Swal.fire({
+          title: `${name}'s other skills`,
+          html: list.length ? `<ul style="text-align:left;line-height:1.8;margin:0;">${list.map((skill) => `<li>${escapeHtml(skill)}</li>`).join('')}</ul>` : '<p>No other skills listed.</p>',
+          confirmButtonColor: '#1f7b3e',
+        });
+        return;
       }
       if (action === 'view-job-scales') {
         const scaleJob = state.jobs.find((item) => item.id === (jobId || state.viewingMatchJobId || state.activeJobId));
