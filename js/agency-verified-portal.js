@@ -1677,7 +1677,7 @@
       || /workers deployed|job in progress|completed/i.test(String(record.status || ''));
     const head = alreadyDeployed
       ? `<div class="match-crew-head"><button type="button" class="btn-outline-sm" disabled>Workers deployed</button></div>`
-      : `<div class="match-crew-head"><button type="button" class="btn-outline-sm" data-action="select-all-matches">All</button><button type="button" class="btn-outline-sm btn-accept" data-action="deploy-matched">Deploy</button></div>`;
+      : `<div class="match-crew-head"><button type="button" class="btn-outline-sm btn-accept" data-action="deploy-matched">Deploy workers</button></div>`;
     if (!matches.length) {
       return `${head}${note}<p class="match-worker-empty">No available worker matches this request yet. Add a worker with ${escapeHtml(skills)} to show them here.</p>`;
     }
@@ -2633,10 +2633,11 @@
 
     persistAll();
     closeDeployModal();
-    closeRequestDetailModal();
     syncRequestsFromFlow();
     renderAll();
-    successPopup('Deployed', `${ids.length} worker(s) deployed. Track them from Worker Management.`);
+    const stillOpen = state.activeDetailFlowId || flow.id;
+    if (stillOpen) openRequestDetailModal(stillOpen);
+    successPopup('Deployed', `${ids.length} worker(s) deployed. This request now says Workers deployed.`);
     const N = notifyApi();
     const clientId = resolveClientRecipientId(flow);
     if (N) {
@@ -4383,12 +4384,6 @@
       }
       if (action === 'open-agency-match') {
         openAgencyMatchResultsModal(btn.dataset.requestId || null);
-      }
-      if (action === 'select-all-matches') {
-        const boxes = [...document.querySelectorAll('#requestMatchCrew .match-worker-check:not(:disabled)')];
-        const allOn = boxes.length > 0 && boxes.every((box) => box.checked);
-        boxes.forEach((box) => { box.checked = !allOn; });
-        return;
       }
       if (action === 'deploy-matched') {
         deployFromMatchPane();
