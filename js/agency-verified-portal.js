@@ -1853,56 +1853,111 @@
     });
   }
 
+  function sendAgencyExtension(flow, payload) {
+    const Flow = flowApi();
+    const updated = Flow.requestExtension(flow, {
+      newEndDate: payload.newEndDate,
+      reason: payload.notes,
+      by: 'agency',
+    });
+    Flow.uploadContract(updated, {
+      fileName: payload.fileName,
+      fileData: payload.fileData,
+      mimeType: payload.mimeType,
+      contractType: 'Contract extension',
+      notes: payload.notes,
+    });
+    syncRequestsFromFlow();
+    syncContractsFromRequests();
+    persistAll();
+    renderAll();
+    const N = notifyApi();
+    const clientId = resolveClientRecipientId(updated);
+    if (N) {
+      N.notifyMatch('client', clientId, 'Contract extended', `${getAgencyDisplayName()} sent an extended agreement for "${updated.jobTitle}". Review it in Contract Vault.`, updated.jobId);
+    }
+    successPopup('Extension sent', 'The client can review the extended agreement in Contract Vault.');
+  }
+
   function promptAgencyExtension(flowId) {
     const Flow = flowApi();
     const flow = resolveRequestFlow(flowId, true);
     if (!flow || !Flow) return;
+    const currentEnd = formatDate(flow.endDate || flow.deployment?.endDate) || 'not set';
     Swal.fire({
-      title: 'Request a job extension',
-      html: `<p style="text-align:left;font-size:13px;">Use this when a typhoon, a holiday, or another delay keeps the job from finishing. The client must confirm the new end date.</p>
-        <input id="swalExtDate" type="date" class="swal2-input">
-        <textarea id="swalExtReason" class="swal2-textarea" placeholder="Reason (typhoon, holiday, unfinished work…)"></textarea>`,
+      title: 'Extend contract',
+      html: `
+        <div class="agreement-upload">
+          <p class="agreement-upload-kicker">Client–agency agreement</p>
+          <p class="agreement-upload-note">Current end date: ${escapeHtml(currentEnd)}. Choose the extended agreement. The client will see this file in Contract Vault.</p>
+          <label for="swalExtDate">New end date</label>
+          <input type="date" id="swalExtDate">
+          <label class="agreement-file-btn" for="swalContractFile"><i class="fas fa-file-upload"></i> Choose file</label>
+          <input type="file" id="swalContractFile" class="agreement-file-input" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg">
+          <p id="swalContractFileName" class="agreement-file-name">No file chosen</p>
+          <label for="swalContractNotes">Notes to client</label>
+          <textarea id="swalContractNotes" rows="2" placeholder="Typhoon, holiday, or other reason the job needs more time"></textarea>
+        </div>`,
       showCancelButton: true,
+      showCloseButton: true,
+      allowOutsideClick: true,
+      confirmButtonText: 'Upload',
       confirmButtonColor: '#1f7b3e',
+      width: 460,
+      didOpen: () => {
+        const input = document.getElementById('swalContractFile');
+        const name = document.getElementById('swalContractFileName');
+        input?.addEventListener('change', () => {
+          const file = input.files && input.files[0];
+          if (name) name.textContent = file ? file.name : 'No file chosen';
+        });
+      },
       preConfirm: () => {
         const newEndDate = document.getElementById('swalExtDate')?.value;
+        const current = flow.endDate || flow.deployment?.endDate || '';
         if (!newEndDate) {
           Swal.showValidationMessage('Choose a new end date');
           return false;
         }
-        return { newEndDate, reason: document.getElementById('swalExtReason')?.value?.trim() || '' };
+        if (current && newEndDate < current) {
+          Swal.showValidationMessage('The new end date has to be after the current end date');
+          return false;
+        }
+        const file = document.getElementById('swalContractFile')?.files?.[0];
+        return readContractFile(file).then((read) => ({
+          ...read,
+          newEndDate,
+          notes: document.getElementById('swalContractNotes')?.value?.trim() || '',
+        })).catch((err) => {
+          Swal.showValidationMessage(err.message || 'Choose a contract file');
+        });
       },
     }).then((res) => {
-      if (!res.isConfirmed) return;
-      try {
-        const ids = flow.deployment?.workerIds || [];
-        const start = flow.startDate || flow.deployment?.startDate;
-        const hits = collectWorkerConflicts(ids, start, res.value.newEndDate, flow);
-        if (hits.length) {
-          Swal.fire({
-            icon: 'warning',
-            title: 'Schedule conflict',
-            text: `${formatConflictList(hits)}\n\nSend the request anyway? The other client keeps their booking unless you reassign workers.`,
-            showCancelButton: true,
-            confirmButtonText: 'Send anyway',
-            confirmButtonColor: '#c0392b',
-          }).then((ok) => {
-            if (!ok.isConfirmed) return;
-            Flow.requestExtension(flow, { ...res.value, by: 'agency' });
-            syncRequestsFromFlow();
-            persistAll();
-            renderAll();
-          });
-          return;
+      if (!res.isConfirmed || !res.value) return;
+      const ids = flow.deployment?.workerIds || [];
+      const start = flow.startDate || flow.deployment?.startDate;
+      const hits = collectWorkerConflicts(ids, start, res.value.newEndDate, flow);
+      const finish = () => {
+        try {
+          sendAgencyExtension(flow, res.value);
+        } catch (err) {
+          Swal.fire('Could not extend', err.message || 'Try again.', 'error');
         }
-        Flow.requestExtension(flow, { ...res.value, by: 'agency' });
-        syncRequestsFromFlow();
-        persistAll();
-        renderAll();
-        successPopup('Sent', 'The client must confirm this extension.');
-      } catch (err) {
-        Swal.fire('Could not request', err.message || 'Try again.', 'error');
+      };
+      if (!hits.length) {
+        finish();
+        return;
       }
+      Swal.fire({
+        icon: 'warning',
+        title: 'Schedule conflict',
+        text: `${formatConflictList(hits)}\n\nSend the extended agreement anyway? The other client keeps their booking unless you reassign workers.`,
+        showCancelButton: true,
+        confirmButtonText: 'Send anyway',
+        confirmButtonColor: '#c0392b',
+      }).then((ok) => {
+        if (ok.isConfirmed) finish();
+      });
     });
   }
 
