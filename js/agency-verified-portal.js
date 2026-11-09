@@ -1817,6 +1817,7 @@
       'View'
     );
     const alreadyDeployed = flowHasCrew(flowApi()?.getFlowById(record.flowId || record.id) || record);
+    const cap = requestedCrewCap(record);
     const head = alreadyDeployed
       ? `<div class="match-crew-head"><button type="button" class="btn-outline-sm" disabled>Workers deployed</button></div>`
       : `<div class="match-crew-head"><button type="button" class="btn-outline-sm btn-accept" data-action="deploy-matched">Deploy workers</button></div>`;
@@ -1838,7 +1839,21 @@
         </span>
       </label>`;
     }).join('');
-    return `${head}${note}${cards}`;
+    return `${head}${note}<div data-worker-cap="${cap}"><p class="match-crew-note">This client asked for ${cap} ${cap === 1 ? 'worker' : 'workers'}. You can select that many and no more.</p>${cards}</div>`;
+  }
+
+  function requestedCrewCap(flow) {
+    const count = Number(flow?.workersNeeded);
+    return Number.isFinite(count) && count > 0 ? Math.floor(count) : 1;
+  }
+
+  function activeAssignedCount(flow) {
+    const ids = (flow?.deployment?.workerIds || []).map(String).filter(Boolean);
+    const tracks = Array.isArray(flow?.deployment?.workerTracks) ? flow.deployment.workerTracks : [];
+    return ids.filter((id) => {
+      const track = tracks.find((row) => String(row.workerId) === String(id));
+      return String(track?.status || '').toLowerCase() !== 'unavailable';
+    }).length;
   }
 
   function jobOnCrew(flow, record) {
@@ -1902,6 +1917,10 @@
   }
 
   function addWorkerPickerHtml(flow) {
+    const open = Math.max(0, requestedCrewCap(flow) - activeAssignedCount(flow));
+    if (!open) {
+      return '<p class="match-worker-empty">This request already has the workers the client asked for.</p>';
+    }
     const onJob = new Set((flow?.deployment?.workerIds || []).map(String));
     const people = (state.workers || []).filter((worker) => workerStatusBucket(worker) === 'Available' && !onJob.has(String(worker.id)));
     const flowId = escapeHtml(flow?.id || '');
@@ -1919,7 +1938,7 @@
         </span>
       </label>`;
     }).join('');
-    return `<p class="match-crew-note">Choose a replacement for a worker who was called away or injured.</p>${cards}<div class="match-crew-head"><button type="button" class="btn-outline-sm btn-accept" data-action="confirm-add-worker" data-id="${flowId}">Add selected</button></div>`;
+    return `<div data-worker-cap="${open}"><p class="match-crew-note">This client asked for ${requestedCrewCap(flow)} workers. You can add ${open} more.</p>${cards}<div class="match-crew-head"><button type="button" class="btn-outline-sm btn-accept" data-action="confirm-add-worker" data-id="${flowId}">Add selected</button></div></div>`;
   }
 
   function closeRequestDetailModal() {
@@ -2192,9 +2211,11 @@
     summary.innerHTML = `
       <p><strong>${escapeHtml(flow.jobTitle)}</strong> · ${escapeHtml(flow.clientName)}</p>
       <p>Workers needed: <strong>${flow.workersNeeded}</strong> · Skills: ${escapeHtml((flow.skills || []).join(', '))}</p>
+      <p>You can select ${requestedCrewCap(flow)} and no more.</p>
       <p>Location: ${escapeHtml(flow.location)} · Start: ${formatDate(flow.startDate)} · End: ${formatDate(flow.endDate || flow.deployment?.endDate)}</p>`;
 
     list.innerHTML = deployWorkerChoicesHtml(flow);
+    list.dataset.workerCap = String(requestedCrewCap(flow));
 
     const p = state.profile;
     const cp = document.getElementById('deployContactPerson');
@@ -2221,9 +2242,11 @@
       <p><strong>${escapeHtml(flow.jobTitle)}</strong> · ${escapeHtml(flow.clientName)}</p>
       <p>Choose the workers for this client. Confirming them deploys them on this job.</p>
       <p>Workers needed: <strong>${flow.workersNeeded}</strong> · Skills: ${escapeHtml((flow.skills || []).join(', '))}</p>
+      <p>You can select ${requestedCrewCap(flow)} and no more.</p>
       <p>Location: ${escapeHtml(flow.location)}</p>`;
 
     list.innerHTML = deployWorkerChoicesHtml(flow);
+    list.dataset.workerCap = String(requestedCrewCap(flow));
 
     if (confirmBtn) confirmBtn.innerHTML = '<i class="fas fa-user-check"></i> Assign';
     modal.style.display = 'flex';
@@ -2761,8 +2784,9 @@
     if (!flow) return Swal.fire('Select request', 'Choose an approved client request first.', 'warning');
     const ids = [...document.querySelectorAll('.deploy-worker-check:checked')].map((c) => c.value);
     if (!ids.length) return Swal.fire('Select workers', 'Choose at least one worker to assign.', 'warning');
-    if (ids.length < Math.min(flow.workersNeeded || 1, 1)) {
-      return Swal.fire('More workers needed', `This request needs at least ${flow.workersNeeded} worker(s).`, 'warning');
+    const cap = requestedCrewCap(flow);
+    if (ids.length > cap) {
+      return Swal.fire('Worker limit', `This client asked for ${cap} ${cap === 1 ? 'worker' : 'workers'}. Uncheck the extra names.`, 'info');
     }
     const win = jobWindowForFlow(flow);
     const hits = collectWorkerConflicts(ids, win.start, win.end, flow);
@@ -2820,6 +2844,14 @@
       ? chosenIds
       : [...document.querySelectorAll('.deploy-worker-check:checked')].map((c) => c.value);
     if (!ids.length) return Swal.fire('Select workers', 'Choose at least one worker to assign.', 'warning');
+    const adding = state.workerPickMode === 'add';
+    const priorIds = (flow.deployment?.workerIds || []).map(String);
+    const freshIds = adding ? ids.filter((id) => !priorIds.includes(String(id))) : ids;
+    const nextCount = adding ? activeAssignedCount(flow) + freshIds.length : ids.length;
+    const cap = requestedCrewCap(flow);
+    if (nextCount > cap) {
+      return Swal.fire('Worker limit', `This client asked for ${cap} ${cap === 1 ? 'worker' : 'workers'}. You cannot select more than that.`, 'info');
+    }
     const alreadyOut = ids.map((id) => findWorkerById(id)).filter((worker) => {
       if (!worker) return false;
       if (workerStatusBucket(worker) === 'Inactive' || workerStatusBucket(worker) === 'Unavailable') return true;
@@ -2879,9 +2911,7 @@
       if (worker) publishEditedWorker(worker);
     });
 
-    const adding = state.workerPickMode === 'add';
     const priorStatus = flow.flowStatus;
-    const priorIds = (flow.deployment?.workerIds || []).map(String);
     const priorTracks = Array.isArray(flow.deployment?.workerTracks) ? flow.deployment.workerTracks : [];
     const nextIds = adding ? [...new Set([...priorIds, ...ids.map(String)])] : ids;
     const addedTracks = (adding ? ids.filter((id) => !priorIds.includes(String(id))) : ids).map((wid) => {
@@ -5104,8 +5134,23 @@
       }
     });
     document.body.addEventListener('change', (e) => {
-      if (e.target.classList.contains('deploy-worker-check')) {
-        state.selectedWorkerIds = [...document.querySelectorAll('.deploy-worker-check:checked')].map((c) => c.value);
+      if (e.target.classList.contains('deploy-worker-check') || e.target.classList.contains('match-worker-check')) {
+        const box = e.target;
+        const scope = box.closest('[data-worker-cap]');
+        const cap = Number(scope?.dataset.workerCap || 0);
+        if (box.classList.contains('deploy-worker-check')) {
+          state.selectedWorkerIds = [...document.querySelectorAll('.deploy-worker-check:checked')].map((c) => c.value);
+        }
+        if (cap && box.checked && scope) {
+          const checked = [...scope.querySelectorAll('.deploy-worker-check:checked, .match-worker-check:checked')];
+          if (checked.length > cap) {
+            box.checked = false;
+            if (box.classList.contains('deploy-worker-check')) {
+              state.selectedWorkerIds = state.selectedWorkerIds.filter((id) => id !== box.value);
+            }
+            Swal.fire('Worker limit', `You can only select ${cap} ${cap === 1 ? 'worker' : 'workers'} for this request.`, 'info');
+          }
+        }
       }
       const harvestInput = e.target.closest('[data-harvest-role]');
       if (!harvestInput) return;

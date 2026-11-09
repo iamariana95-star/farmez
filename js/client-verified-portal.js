@@ -1871,6 +1871,22 @@
       : '<tr><td colspan="7" class="empty-cell">No payments yet. Confirm a completed job to generate the summary.</td></tr>';
   }
 
+  function jobStubForPayment(jobId) {
+    const Flow = flowApi();
+    const client = getClientInfo();
+    const flow = Flow?.getFlowsForClient(client.id, client.name).find((item) => item.jobId === jobId);
+    if (!flow) return null;
+    return { id: flow.jobId, agencyId: flow.agencyId, title: flow.jobTitle, agencyName: flow.agencyName };
+  }
+
+  function crewPayButton(flow, job) {
+    if (!flow || !['job_completed', 'rated_archived'].includes(flow.flowStatus)) return '';
+    const settlement = flow.settlement;
+    if (settlement?.paidAt || settlement?.receipt || ['awaiting_agency', 'confirmed', 'paid'].includes(settlement?.status)) return '';
+    const label = settlement?.ownerConfirmedAt ? 'Pay agency' : 'Payment needed';
+    return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${escapeHtml(job?.id || flow.jobId)}">${label}</button>`;
+  }
+
   function settlementActionButton(job) {
     const Flow = flowApi();
     const flow = Flow && job?.agencyId ? Flow.getFlow(job.id, job.agencyId) : null;
@@ -4385,8 +4401,14 @@
     const html = !flows.length
       ? '<p class="empty-note">Workers appear here after you have a contract with an agency.</p>'
       : flows.map((flow) => {
-      const job = state.jobs.find((item) => item.id === flow.jobId);
+      const job = state.jobs.find((item) => item.id === flow.jobId) || {
+        id: flow.jobId,
+        agencyId: flow.agencyId,
+        title: flow.jobTitle,
+        agencyName: flow.agencyName,
+      };
       const people = workersForFlow(flow);
+      const payButton = crewPayButton(flow, job);
       const rows = people.length
         ? people.map((worker) => {
           const status = clientWorkStatus(flow, worker);
@@ -4413,9 +4435,12 @@
         ? String(flow.flowStatus || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())
         : rawLabel;
       return `<div class="chart-card" style="padding:0;overflow:hidden;margin-bottom:16px;">
-        <div style="padding:16px 18px 0;">
-          <h3 style="color:#0f4b2b;margin:0;">${escapeHtml(flow.agencyName || 'Agency')}</h3>
-          <p style="font-size:13px;color:#6f9a7c;margin:4px 0 12px;">${escapeHtml(flow.jobTitle || 'Job')} · ${escapeHtml(label)}</p>
+        <div style="padding:16px 18px 0;display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;">
+          <div>
+            <h3 style="color:#0f4b2b;margin:0;">${escapeHtml(flow.agencyName || 'Agency')}</h3>
+            <p style="font-size:13px;color:#6f9a7c;margin:4px 0 12px;">${escapeHtml(flow.jobTitle || 'Job')} · ${escapeHtml(label)}</p>
+          </div>
+          ${payButton}
         </div>
         <div class="jobs-table-wrap"><table class="jobs-table crew-table"><thead><tr><th>Worker</th><th>Contact</th><th>ID</th><th>Skills</th><th>Location</th><th>From</th><th>To</th><th>Clock in</th><th>Clock out</th><th>Work status</th><th>Today</th></tr></thead><tbody>${rows}</tbody></table></div>
       </div>`;
@@ -4676,7 +4701,7 @@
         submitRequestToAgency(agencyId);
       }
       if (action === 'confirm-completion' && jobId) {
-        const settleJob = state.jobs.find((j) => j.id === jobId);
+        const settleJob = state.jobs.find((j) => j.id === jobId) || jobStubForPayment(jobId);
         if (settleJob) openSettlement(settleJob);
         return;
       }
