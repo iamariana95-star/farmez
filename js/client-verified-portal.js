@@ -1618,6 +1618,7 @@
           ${contractIcon('view', 'fa-eye', 'View', `data-contract-action="view" data-contract-id="${c.id}"`)}
           ${openForClient ? contractIcon('revision', 'fa-pen', 'Request revision', `data-contract-action="revision" data-contract-id="${c.id}"`) : ''}
           ${!c.eSign?.client?.name && openForClient ? contractIcon('confirm', 'fa-file-signature', 'Agree to contract', `data-contract-action="confirm" data-contract-id="${c.id}"`, 'btn-primary-sm') : ''}
+          ${['Ended', 'Ended by Parties', 'Completed', 'Job Completed'].includes(c.status) ? '' : contractIcon('extend', 'fa-calendar-plus', 'Extend contract', `data-contract-action="extend" data-contract-id="${c.id}"`)}
           ${['Ended', 'Ended by Parties'].includes(c.status) ? '' : contractIcon('end', 'fa-ban', 'End arrangement', `data-contract-action="end" data-contract-id="${c.id}"`)}
           ${c.fileName ? contractIcon('download', 'fa-download', 'Download', `data-contract-action="download" data-contract-id="${c.id}"`) : ''}
         </td>
@@ -2518,9 +2519,9 @@
     if (!flow) return Swal.fire('No partnership', 'Select an agency first.', 'info');
     Swal.fire({
       title: 'Request a job extension',
-      html: `<p style="text-align:left;font-size:13px;">Use this for weather, worker health, or other delays. The agency must confirm. If those workers are already booked after the original end date, the agency will see a schedule conflict.</p>
+      html: `<p style="text-align:left;font-size:13px;">Use this when a typhoon, a holiday, or another delay keeps the job from finishing. The agency must confirm the new end date.</p>
         <input id="swalExtDate" type="date" class="swal2-input">
-        <textarea id="swalExtReason" class="swal2-textarea" placeholder="Reason (weather, illness, unfinished block…)"></textarea>`,
+        <textarea id="swalExtReason" class="swal2-textarea" placeholder="Reason (typhoon, holiday, unfinished work…)"></textarea>`,
       showCancelButton: true,
       confirmButtonColor: '#1f7b3e',
       preConfirm: () => {
@@ -4439,6 +4440,7 @@
       }
       if (act === 'revision' && job) handleJobAction(job, 'Request Revision');
       if (act === 'confirm' && job) handleJobAction(job, 'Accept Agreement');
+      if (act === 'extend' && job) promptClientExtension(job);
       if (act === 'end' && job) handleJobAction(job, 'End Arrangement');
     });
   }

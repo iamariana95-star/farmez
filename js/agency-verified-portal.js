@@ -1859,9 +1859,9 @@
     if (!flow || !Flow) return;
     Swal.fire({
       title: 'Request a job extension',
-      html: `<p style="text-align:left;font-size:13px;">Use this for weather, worker health, or other delays. The client must confirm. Check whether these workers are already booked after the original end date.</p>
+      html: `<p style="text-align:left;font-size:13px;">Use this when a typhoon, a holiday, or another delay keeps the job from finishing. The client must confirm the new end date.</p>
         <input id="swalExtDate" type="date" class="swal2-input">
-        <textarea id="swalExtReason" class="swal2-textarea" placeholder="Reason (weather, illness, unfinished block…)"></textarea>`,
+        <textarea id="swalExtReason" class="swal2-textarea" placeholder="Reason (typhoon, holiday, unfinished work…)"></textarea>`,
       showCancelButton: true,
       confirmButtonColor: '#1f7b3e',
       preConfirm: () => {
@@ -2984,6 +2984,7 @@
           ${!c.eSign?.agency?.name && c.fileName ? contractIcon('esign-contract', 'fa-file-signature', 'E-sign', `data-id="${escapeHtml(c.flowId || c.id)}"`, 'btn-primary-sm') : ''}
           ${['Pending Upload', 'Revision Requested', 'Pending Client Review'].includes(c.status) ? contractIcon('upload-contract-row', c.status === 'Pending Upload' ? 'fa-upload' : 'fa-sync-alt', c.status === 'Pending Upload' ? 'Upload' : 'Replace', `data-id="${escapeHtml(c.flowId || c.id)}" ${!isAgencyVerified() ? 'disabled' : ''}`) : ''}
           ${c.status === 'Sent to Client' || c.status === 'Pending Client Review' ? contractIcon('resend-contract', 'fa-paper-plane', 'Resend', `data-id="${c.id}"`) : ''}
+          ${isInactiveContract(c) ? '' : contractIcon('extend-contract', 'fa-calendar-plus', 'Extend contract', `data-id="${escapeHtml(c.flowId || c.id)}"`)}
           ${['Ended', 'Ended by Parties'].includes(c.status) ? '' : contractIcon('end-arrangement', 'fa-ban', 'End arrangement', `data-id="${escapeHtml(c.flowId || c.id)}"`)}
         </td>
       </tr>`).join('') || `<tr><td colspan="7" class="empty-cell">No ${state.contractScope === 'inactive' ? 'inactive' : 'active'} client agreements.</td></tr>`;
@@ -4523,6 +4524,7 @@
       if (action === 'esign-contract') {
         promptAgencyEsign(id);
       }
+      if (action === 'extend-contract') promptAgencyExtension(id);
       if (action === 'end-arrangement') {
         promptAgencyEndArrangement(id);
       }
