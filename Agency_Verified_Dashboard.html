@@ -600,7 +600,7 @@
         .firebase-match-list li:last-child { border-bottom: none; }
         .firebase-match-list .score { font-weight: 700; color: #1f7b3e; white-space: nowrap; }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110e">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110f">
 </head>
 <body>
 
@@ -997,6 +997,9 @@
                     <div class="chat-agency-header" id="chatAgencyHeader"><h3>Your messages</h3><p>Select a conversation</p></div>
                     <div class="chat-messages-area" id="chatMessagesArea"></div>
                     <div class="chat-input-wrap" id="chatInputWrap" style="display:none;">
+                        <div class="chat-offer-row" id="chatSubmitOfferRow" hidden>
+                            <button type="button" class="btn-outline-sm btn-accept" id="chatSubmitOfferBtn" data-action="submit-offer">Submit offer</button>
+                        </div>
                         <div class="chat-input-row">
                             <input type="text" id="chatMessageInput" placeholder="Message..." maxlength="2000" autocomplete="off">
                             <button type="button" id="chatSendBtn" aria-label="Send"><i class="fas fa-paper-plane"></i></button>
@@ -1072,7 +1075,7 @@
                         <article class="help-guide-tile">
                             <div class="help-guide-icon"><i class="fas fa-inbox"></i></div>
                             <h4>Job posting</h4>
-                            <p>Open a request, then Confirm or Decline. Confirm opens Submit Offer with available workers, daily salary, agency percent, and total.</p>
+                            <p>Open a request, then approve or decline it. A job posting already includes the client’s offer, so Submit offer stays out of that conversation.</p>
                         </article>
                         <article class="help-guide-tile">
                             <div class="help-guide-icon"><i class="fas fa-balance-scale"></i></div>
@@ -1256,7 +1259,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/agency-verified-portal.js?v=20261110e"></script>
+<script src="js/agency-verified-portal.js?v=20261110f"></script>
     <script src="js/agency-verified-dashboard.boot.js?v=20261030k"></script>
 </body>
 </html>

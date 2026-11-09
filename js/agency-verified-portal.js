@@ -3148,6 +3148,34 @@
       area.scrollTop = area.scrollHeight;
     }
     if (inputWrap) inputWrap.style.display = 'block';
+    const offerRow = document.getElementById('chatSubmitOfferRow');
+    const offerBtn = document.getElementById('chatSubmitOfferBtn');
+    const showOffer = canSubmitOfferFromChat(flow);
+    if (offerRow) offerRow.hidden = !showOffer;
+    if (offerBtn) offerBtn.dataset.id = showOffer ? flow.id : '';
+  }
+
+  function clientSentJobPosting(flow) {
+    if (!flow || flow.offerSource === 'conversation') return false;
+    if (flow.offer?.fromJobPosting) return true;
+    const text = (flow.messages || []).map((message) => String(message?.text || '')).join('\n');
+    if (/job request submitted/i.test(text)) return true;
+    return !!(flow.jobId && flow.jobTitle && (Number(flow.workersNeeded) > 0 || Number(flow.hourlyRate) > 0));
+  }
+
+  function canSubmitOfferFromChat(flow) {
+    if (!flow || flow.offer || clientSentJobPosting(flow)) return false;
+    const Flow = flowApi();
+    const closed = [
+      Flow?.FLOW?.REJECTED,
+      Flow?.FLOW?.WORKERS_DEPLOYED,
+      Flow?.FLOW?.JOB_IN_PROGRESS,
+      Flow?.FLOW?.EXTENSION_PENDING,
+      Flow?.FLOW?.JOB_COMPLETED,
+      Flow?.FLOW?.RATED_ARCHIVED,
+      Flow?.FLOW?.TERMINATED,
+    ];
+    return !closed.includes(flow.flowStatus);
   }
 
   function renderAnalytics() {
@@ -3918,10 +3946,9 @@
   function openSubmitOffer(flowId) {
     const Flow = flowApi();
     const flow = resolveRequestFlow(flowId, true);
-    if (!flow) return Swal.fire('Error', 'Could not find this posting.', 'warning');
-    if (flow.flowStatus !== Flow?.FLOW?.OFFER_CONFIRMED && flow.flowStatus !== Flow?.FLOW?.OFFER_PENDING && !flow.contract?.fileName) {
-      return Swal.fire('Approve first', 'Approve the request and wait for the client to confirm before releasing the contract.', 'info');
-    }
+    if (!flow) return Swal.fire('Error', 'Could not find this conversation.', 'warning');
+    if (clientSentJobPosting(flow) || flow.offer?.fromJobPosting) return;
+    if (flow.offer) return Swal.fire('Offer already sent', 'This conversation already has an offer.', 'info');
     state.activeDetailFlowId = flow.id;
     const jobEl = document.getElementById('submitOfferJob');
     if (jobEl) jobEl.textContent = `${flow.jobTitle} · ${flow.clientName} · ${flow.workersNeeded} workers requested`;
@@ -3942,6 +3969,7 @@
     const flow = resolveRequestFlow(state.activeDetailFlowId, true);
     if (!flow || !Flow) return;
     try {
+      flow.offerSource = 'conversation';
       Flow.submitOffer(flow, {
         availableWorkers: document.getElementById('offerWorkers')?.value,
         workerDailySalary: document.getElementById('offerSalary')?.value,
@@ -4365,7 +4393,7 @@
       const action = btn.dataset.action;
       const id = btn.dataset.id;
       const client = btn.dataset.client;
-      if (action === 'confirm-posting') { closeRequestDetailModal(); openSubmitOffer(id); }
+      if (action === 'confirm-posting' || action === 'submit-offer') openSubmitOffer(id);
       if (action === 'confirm-with-client') confirmOfferWithClient(id);
       if (action === 'open-confirmation') {
         closeConfirmationScreen();

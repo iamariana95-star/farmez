@@ -1314,6 +1314,16 @@
     font-size: 12px;
 }
 
+#messagesView .chat-offer-row {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 10px;
+}
+
+#messagesView .chat-offer-row[hidden] {
+    display: none;
+}
+
 #messagesView .ig-icon-btn,
 #messagesView .chat-header-actions .btn-outline-sm {
     width: 36px;
