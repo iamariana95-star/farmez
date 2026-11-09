@@ -2966,6 +2966,7 @@
     set('kpiActiveOngoing', kpis.active);
     set('kpiCompleted', kpis.completed);
     set('kpiWorkersHired', kpis.workersHired);
+    paintDeploymentSummary();
   }
 
   let serviceAutocomplete = null;
@@ -4130,6 +4131,10 @@
         note: row.note || worker?.deployment?.fieldNote || '',
         fieldStatus: row.status || worker?.deployment?.fieldStatus || '',
         dailyLog: (Array.isArray(row.dailyLog) && row.dailyLog.length) ? row.dailyLog : (Array.isArray(worker?.deployment?.dailyLog) ? worker.deployment.dailyLog : []),
+        trackAttendance: row.attendance || '',
+        trackAttendanceDate: row.attendanceDate || '',
+        agencyStatus,
+        workAttendance: worker?.workAttendance || worker?.deployment?.attendance || null,
       };
     });
   }
@@ -4146,80 +4151,95 @@
     return `${date.getFullYear()}-${month}-${day}`;
   }
 
-  function harvestMarkup(percent, todayLine, olderHtml) {
-    const pct = clampProgress(percent);
-    return `<div class="harvest-cell">
-      <div class="harvest-top"><span>Harvest</span><strong>${pct}%</strong></div>
-      <div class="harvest-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
-      <p class="harvest-today">${todayLine}</p>
-      ${olderHtml || ''}
-    </div>`;
+  function normalizeAttendance(value) {
+    const raw = String(value || '').trim().toLowerCase();
+    if (raw === 'present' || raw === 'absent' || raw === 'late') return raw;
+    return '';
   }
 
-  function parseDayKey(value) {
-    const match = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (!match) return null;
-    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  function attendanceLabel(mark) {
+    if (mark === 'present') return 'Present';
+    if (mark === 'absent') return 'Absent';
+    if (mark === 'late') return 'Late';
+    return '—';
   }
 
-  function harvestPace(start, end, onDate) {
-    const startDate = parseDayKey(start);
-    const endDate = parseDayKey(end);
-    const day = onDate instanceof Date
-      ? new Date(onDate.getFullYear(), onDate.getMonth(), onDate.getDate())
-      : (parseDayKey(onDate) || new Date());
-    if (!startDate || !endDate || endDate < startDate) {
-      return { percent: 0, perDay: 0, total: 0, ready: false };
-    }
-    const total = Math.round((endDate.getTime() - startDate.getTime()) / 86400000) + 1;
-    const perDay = 100 / total;
-    if (day < startDate) return { percent: 0, perDay, total, ready: true };
-    if (day > endDate) return { percent: 100, perDay, total, ready: true };
-    const dayNumber = Math.round((day.getTime() - startDate.getTime()) / 86400000) + 1;
-    return { percent: Math.round((dayNumber / total) * 100), perDay, total, ready: true };
+  function clientWorkStatus(flow, person) {
+    const agencyStatus = String(person?.agencyStatus || '').toLowerCase();
+    const trackBlob = `${person?.availability || ''} ${person?.fieldStatus || ''} ${person?.reason || ''}`.toLowerCase();
+    if (agencyStatus === 'inactive') return 'Inactive';
+    if (agencyStatus === 'unavailable' || /unavailable|called away|called-away/.test(trackBlob)) return 'Unavailable';
+    const flowStatus = String(flow?.flowStatus || '');
+    const trackDone = String(person?.fieldStatus || '').toLowerCase() === 'finished'
+      || String(person?.availability || '').toLowerCase() === 'completed';
+    if (['job_completed', 'rated_archived'].includes(flowStatus) || String(flow?.deployment?.status || '') === 'completed' || trackDone || person?.jobCompleted) return 'Completed';
+    if (flowStatus === 'job_in_progress' || flowStatus === 'extension_pending') return 'In progress';
+    const ids = flow?.deployment?.workerIds || [];
+    const tracks = flow?.deployment?.workerTracks || [];
+    const hasCrew = ids.length > 0 || tracks.length > 0;
+    if (hasCrew && (flowStatus === 'workers_deployed' || ['deployed', 'in_progress'].includes(String(flow?.deployment?.status || '')))) return 'Deployed';
+    return 'Pending';
   }
 
-  function shareLabel(perDay) {
-    const share = Math.round(Number(perDay) * 10) / 10;
-    if (!Number.isFinite(share) || share <= 0) return '0%';
-    return `${Number.isInteger(share) ? share : share.toFixed(1)}%`;
-  }
-
-  function crewProgress(worker) {
-    return clampProgress(worker?.progress);
-  }
-
-  function harvestCell(worker) {
+  function clientAttendance(person, status) {
     const today = localDateKey();
-    const pct = crewProgress(worker);
-    const log = (Array.isArray(worker.dailyLog) ? worker.dailyLog : []).filter((item) => item && item.date);
-    const todayEntry = log.find((item) => item.date === today);
-    const pace = harvestPace(worker.fromDate, worker.dueDate, new Date());
-    const bits = [];
-    if (worker.schedule === 'Delayed' || worker.schedule === 'Late') bits.push(worker.schedule);
-    if (todayEntry?.place || worker.place) bits.push(todayEntry?.place || worker.place);
-    if (todayEntry?.note || worker.note) bits.push(todayEntry?.note || worker.note);
-    const todayLine = worker.jobCompleted
-      ? 'This job is completed.'
-      : (bits.length
-      ? escapeHtml(bits.join(' · '))
-      : (pace.ready ? `Each day is ${shareLabel(pace.perDay)} of this harvest. This bar is the percent the agency saved.` : 'This bar is the percent the agency saved.'));
-    const older = log
-      .filter((item) => item.date !== today && (item.place || item.note || item.progress != null))
-      .slice(0, 4)
-      .map((item) => `<p class="harvest-today">${escapeHtml(formatDay(item.date))} · ${clampProgress(item.progress)}%${item.place ? ` · ${escapeHtml(item.place)}` : ''}${item.note ? ` · ${escapeHtml(item.note)}` : ''}</p>`)
-      .join('');
-    return harvestMarkup(pct, todayLine, older);
+    const savedStamp = person?.workAttendance;
+    if (savedStamp && savedStamp.date === today) {
+      const mark = normalizeAttendance(savedStamp.mark);
+      if (mark) return mark;
+    }
+    const logs = Array.isArray(person?.dailyLog) ? person.dailyLog : [];
+    const entry = logs.find((item) => item && item.date === today);
+    const fromLog = normalizeAttendance(entry?.attendance);
+    if (fromLog) return fromLog;
+    if (person?.trackAttendanceDate === today) {
+      const mark = normalizeAttendance(person.trackAttendance);
+      if (mark) return mark;
+    }
+    if (status === 'Deployed' || status === 'In progress') return 'present';
+    return '';
   }
 
-  function crewStatusCell(worker) {
-    if (worker.availability === 'Unavailable') {
-      return `<span class="crew-status-hit"><span class="crew-reason-btn">Unavailable</span><span class="crew-reason-note">${escapeHtml(worker.reason || 'No reason added yet')}</span></span>`;
-    }
-    if (worker.fieldStatus === 'Finished' || worker.progress === 100) return '<span class="crew-active">Completed</span>';
-    if (worker.fieldStatus === 'On site') return '<span class="crew-active">On site</span>';
-    if (worker.schedule === 'Delayed' || worker.schedule === 'Late') return `<span class="crew-reason-btn">${escapeHtml(worker.schedule)}</span>`;
-    return '<span class="crew-active">Active</span>';
+  function workPill(label) {
+    const key = String(label || 'pending').toLowerCase().replace(/\s+/g, '-');
+    return `<span class="work-pill work-pill-${key}">${escapeHtml(label)}</span>`;
+  }
+
+  function attendancePill(mark) {
+    if (!mark) return '<span class="work-note">—</span>';
+    return `<span class="work-pill attend-${mark}">${escapeHtml(attendanceLabel(mark))}</span>`;
+  }
+
+  function clientDeploymentSummary() {
+    const Flow = flowApi();
+    const client = getClientInfo();
+    const flows = Flow?.getFlowsForClient ? Flow.getFlowsForClient(client.id, client.name) : [];
+    const deployedIds = new Set();
+    let active = 0;
+    let completed = 0;
+    (flows || []).forEach((flow) => {
+      const status = String(flow?.flowStatus || '');
+      if (status === 'job_in_progress') active += 1;
+      if (status === 'job_completed' || status === 'rated_archived') completed += 1;
+      if (!['workers_deployed', 'job_in_progress', 'extension_pending'].includes(status)) return;
+      const ids = Array.isArray(flow?.deployment?.workerIds) ? flow.deployment.workerIds : [];
+      const tracks = Array.isArray(flow?.deployment?.workerTracks) ? flow.deployment.workerTracks : [];
+      const crew = new Set(ids.map((id) => String(id)).filter(Boolean));
+      tracks.forEach((row) => {
+        const id = String(row?.workerId || '');
+        if (id) crew.add(id);
+      });
+      if (!crew.size) return;
+      crew.forEach((id) => deployedIds.add(id));
+    });
+    return { deployed: deployedIds.size, active, completed };
+  }
+
+  function paintDeploymentSummary() {
+    const counts = clientDeploymentSummary();
+    document.querySelectorAll('[data-deploy-count="deployed"]').forEach((el) => { el.textContent = String(counts.deployed); });
+    document.querySelectorAll('[data-deploy-count="active"]').forEach((el) => { el.textContent = String(counts.active); });
+    document.querySelectorAll('[data-deploy-count="completed"]').forEach((el) => { el.textContent = String(counts.completed); });
   }
 
   function flowIsUnderContract(flow) {
@@ -4264,7 +4284,10 @@
       const people = workersForFlow(flow);
       const rows = people.length
         ? people.map((worker) => {
-          const status = crewStatusCell(worker);
+          const status = clientWorkStatus(flow, worker);
+          const mark = clientAttendance(worker, status);
+          const note = String(worker.note || worker.reason || '').trim();
+          const noteHtml = note && !/^\d+\s*%/.test(note) ? `<p class="work-note">${escapeHtml(note)}</p>` : '';
           return `<tr>
             <td>${escapeHtml(worker.name)}</td>
             <td>${escapeHtml(displayContact(worker.contact))}</td>
@@ -4275,8 +4298,8 @@
             <td>${escapeHtml(formatDay(worker.dueDate))}</td>
             <td>${escapeHtml(formatClock(flow.startTime) || '—')}</td>
             <td>${escapeHtml(formatClock(flow.endTime) || '—')}</td>
-            <td>${harvestCell(worker)}</td>
-            <td>${status}</td>
+            <td>${workPill(status)}</td>
+            <td>${attendancePill(mark)}${noteHtml}</td>
           </tr>`;
         }).join('')
         : `<tr><td colspan="11">No workers assigned yet. They show here after ${escapeHtml(flow.agencyName || 'the agency')} assigns a crew to this job.</td></tr>`;
@@ -4284,22 +4307,19 @@
       const label = rawLabel === flow.flowStatus
         ? String(flow.flowStatus || '').replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())
         : rawLabel;
-      const average = people.length
-        ? Math.round(people.reduce((sum, worker) => sum + crewProgress(worker), 0) / people.length)
-        : 0;
       return `<div class="chart-card" style="padding:0;overflow:hidden;margin-bottom:16px;">
         <div style="padding:16px 18px 0;">
           <h3 style="color:#0f4b2b;margin:0;">${escapeHtml(flow.agencyName || 'Agency')}</h3>
           <p style="font-size:13px;color:#6f9a7c;margin:4px 0 12px;">${escapeHtml(flow.jobTitle || 'Job')} · ${escapeHtml(label)}</p>
         </div>
-        ${people.length ? `<div class="harvest-job">${harvestMarkup(average, '', '')}</div>` : ''}
-        <div class="jobs-table-wrap"><table class="jobs-table crew-table"><thead><tr><th>Worker</th><th>Contact</th><th>ID</th><th>Skills</th><th>Location</th><th>From</th><th>To</th><th>Clock in</th><th>Clock out</th><th>Progress</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <div class="jobs-table-wrap"><table class="jobs-table crew-table"><thead><tr><th>Worker</th><th>Contact</th><th>ID</th><th>Skills</th><th>Location</th><th>From</th><th>To</th><th>Clock in</th><th>Clock out</th><th>Work status</th><th>Today</th></tr></thead><tbody>${rows}</tbody></table></div>
       </div>`;
     }).join('');
     if (mount.getAttribute('data-crew') === html) return;
     mount.setAttribute('data-crew', html);
     mount.innerHTML = html;
     fillCityLabels(mount);
+    paintDeploymentSummary();
   }
 
   function renderAll() {

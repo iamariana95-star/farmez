@@ -1016,8 +1016,17 @@
           place: previous.place || row.place || '',
           scheduleMark: previous.scheduleMark || row.scheduleMark || '',
           dailyLog: Array.isArray(previous.dailyLog) && previous.dailyLog.length ? previous.dailyLog : (Array.isArray(row.dailyLog) ? row.dailyLog : []),
+          attendance: (row.attendance && row.attendanceDate)
+            ? { date: row.attendanceDate, mark: normalizeAttendance(row.attendance) }
+            : (previous.attendance || null),
           agencyContact: previous.agencyContact || dep.agencyContactPerson || '',
         };
+        if (row.attendance && row.attendanceDate) {
+          const current = worker.workAttendance;
+          if (!current?.date || String(row.attendanceDate) >= String(current.date)) {
+            worker.workAttendance = { date: row.attendanceDate, mark: normalizeAttendance(row.attendance) };
+          }
+        }
         if (worker.status !== 'Unavailable') worker.status = 'Deployed';
         else worker.statusBeforeLeave = 'Deployed';
         if (row.workerId && String(row.workerId) !== String(worker.id)) {
@@ -1066,6 +1075,8 @@
           progress: clampProgress(dep.progress),
           scheduleMark: dep.scheduleMark || '',
           dailyLog: Array.isArray(dep.dailyLog) ? dep.dailyLog : [],
+          attendance: worker.workAttendance?.mark || dep.attendance?.mark || '',
+          attendanceDate: worker.workAttendance?.date || dep.attendance?.date || '',
           updatedAt: dep.fieldUpdatedAt || '',
         };
         flow.deployment.workerTracks.push(row);
@@ -1084,6 +1095,13 @@
         if (!row.scheduleMark && dep.scheduleMark) { row.scheduleMark = dep.scheduleMark; changed = true; }
         if ((!Array.isArray(row.dailyLog) || !row.dailyLog.length) && Array.isArray(dep.dailyLog) && dep.dailyLog.length) {
           row.dailyLog = dep.dailyLog;
+          changed = true;
+        }
+        const attendanceMark = worker.workAttendance?.mark || dep.attendance?.mark || '';
+        const attendanceDate = worker.workAttendance?.date || dep.attendance?.date || '';
+        if (attendanceMark && attendanceDate && (row.attendance !== attendanceMark || row.attendanceDate !== attendanceDate)) {
+          row.attendance = attendanceMark;
+          row.attendanceDate = attendanceDate;
           changed = true;
         }
         if (row.name !== (worker.fullName || row.name)) { row.name = worker.fullName || row.name; changed = true; }
@@ -1401,6 +1419,7 @@
     set('kpiAvailableWorkers', available);
     set('kpiActiveAssignments', activeAsg);
     set('kpiContractsAction', contractsAction);
+    paintDeploymentSummary();
     const extraCompleted = document.getElementById('kpiCompletedJobs');
     const extraWorkers = document.getElementById('kpiWorkerProfiles');
     if (extraCompleted) extraCompleted.textContent = completed;
@@ -1829,11 +1848,9 @@
     const ids = flow?.deployment?.workerIds || [];
     const workers = ids.map((id) => {
       const worker = findWorkerById(id);
-      const bucket = worker ? workerStatusBucket(worker) : 'Deployed';
-      let stateLabel = 'Ongoing';
-      if (done) stateLabel = 'Completed';
-      else if (bucket === 'Unavailable' || bucket === 'Inactive') stateLabel = bucket;
-      return { id, worker, stateLabel, reason: worker?.unavailableReason || '' };
+      const track = (flow?.deployment?.workerTracks || []).find((row) => String(row.workerId) === String(id));
+      const stateLabel = workMonitorStatus(worker, flow, track) || (done ? 'Completed' : 'Pending');
+      return { id, worker, track, stateLabel, reason: worker?.unavailableReason || track?.unavailableReason || '' };
     });
     const names = workers.map((item) => item.worker?.fullName || item.id).join(', ') || 'None yet';
     const flowId = escapeHtml(flow?.id || record?.flowId || record?.id || '');
@@ -1842,8 +1859,10 @@
       const sick = !done && item.stateLabel !== 'Unavailable' && item.stateLabel !== 'Inactive'
         ? `<button type="button" class="btn-outline-sm" data-action="mark-worker-unavailable" data-id="${escapeHtml(item.id)}" data-flow="${flowId}">Unavailable</button>`
         : '';
+      const note = monitorNote(item.worker, item.track);
       return `<div class="job-progress-worker">
-        <div><strong>${escapeHtml(name)}</strong><span>${escapeHtml(item.stateLabel)}${item.reason ? ` · ${escapeHtml(item.reason)}` : ''}</span></div>
+        <div><strong>${escapeHtml(name)}</strong>${workPill(item.stateLabel)}${item.reason ? `<span class="work-note">${escapeHtml(item.reason)}</span>` : ''}${note && note !== item.reason ? `<span class="work-note">${escapeHtml(note)}</span>` : ''}</div>
+        <div class="attendance-row"><span>Today</span>${attendanceSwitch(item.id, shownAttendance(item.worker, item.track, item.stateLabel), name)}</div>
         ${sick}
       </div>`;
     }).join('') || '<p class="match-worker-empty">No workers are on this job yet.</p>';
@@ -1864,7 +1883,7 @@
         <div><dt>Date</dt><dd>${escapeHtml(formatDate(record.startDate || record.dateNeeded))} – ${escapeHtml(formatDate(record.endDate) || '—')}</dd></div>
         <div><dt>Time</dt><dd>${escapeHtml(formatClock(record.startTime) || '—')} – ${escapeHtml(formatClock(record.endTime) || '—')}</dd></div>
       </dl>
-      <p class="match-crew-note">Workers deployed: ${escapeHtml(names)}. ${done ? 'This job is completed.' : 'Workers still on the job show as ongoing.'}</p>
+      <p class="match-crew-note">Workers deployed: ${escapeHtml(names)}. ${done ? 'This job is completed.' : 'Work status follows the job. Set today’s attendance for each worker.'}</p>
       ${rows}
       ${dateControls}
       ${state.workerPickMode === 'add' ? addWorkerPickerHtml(flow) : ''}
@@ -2264,12 +2283,6 @@
     return { percent: Math.round((dayNumber / total) * 100), perDay, total, dayNumber, ready: true };
   }
 
-  function shareLabel(perDay) {
-    const share = Math.round(Number(perDay) * 10) / 10;
-    if (!Number.isFinite(share) || share <= 0) return '0%';
-    return `${Number.isInteger(share) ? share : share.toFixed(1)}%`;
-  }
-
   function datesBetween(from, to) {
     const start = parseDayKey(from);
     const end = parseDayKey(to);
@@ -2324,11 +2337,9 @@
         const entry = log.find((item) => item.date === key);
         const where = entry?.place ? escapeHtml(entry.place) : 'No location logged';
         const note = entry?.note ? ` · ${escapeHtml(entry.note)}` : '';
-        const saved = entry && entry.dayShare != null && entry.dayShare !== ''
-          ? round1(entry.dayShare)
-          : null;
-        const shareText = saved != null ? ` · ${shareLabel(saved)} saved` : '';
-        return `<li><span>${escapeHtml(formatDayKey(key))}</span> ${where}${note}${shareText}</li>`;
+        const attend = normalizeAttendance(entry?.attendance);
+        const attendText = attend ? ` · ${escapeHtml(attendanceLabel(attend))}` : '';
+        return `<li><span>${escapeHtml(formatDayKey(key))}</span> ${where}${note}${attendText}</li>`;
       }).join('')}</ul>`;
     }
     return `<div class="harvest-lookup">
@@ -2378,94 +2389,180 @@
     return Number.isFinite(number) ? Math.max(0, number) : 0;
   }
 
-  function dailyShareMax(worker) {
-    const span = deploymentWindow(worker);
-    const pace = harvestPace(span.startDate, span.endDate, new Date());
-    if (!pace.ready || !(pace.perDay > 0)) return { ready: false, max: 0, pace, span, waiting: false };
-    if (pace.dayNumber <= 0) return { ready: true, max: 0, pace, span, waiting: true };
-    return { ready: true, max: round1(pace.perDay), pace, span, waiting: false };
+  function normalizeAttendance(value) {
+    const raw = String(value || '').trim().toLowerCase();
+    if (raw === 'present') return 'present';
+    if (raw === 'absent') return 'absent';
+    if (raw === 'late') return 'late';
+    return '';
   }
 
-  function loggedDayShares(worker) {
-    return dailyLogForWorker(worker).map((item) => ({
-      date: item?.date || '',
-      share: item && item.dayShare != null && item.dayShare !== '' ? round1(item.dayShare) : null,
-    }));
+  function attendanceLabel(mark) {
+    if (mark === 'present') return 'Present';
+    if (mark === 'absent') return 'Absent';
+    if (mark === 'late') return 'Late';
+    return '';
   }
 
-  function priorShareTotal(worker, max) {
+  function trackLooksUnavailable(track) {
+    const blob = `${track?.availability || ''} ${track?.status || ''} ${track?.unavailableReason || ''}`.toLowerCase();
+    return /unavailable|called away|called-away/.test(blob);
+  }
+
+  function trackLooksCompleted(track) {
+    const status = String(track?.status || '').toLowerCase();
+    const availability = String(track?.availability || '').toLowerCase();
+    return status === 'finished' || status === 'completed' || availability === 'completed';
+  }
+
+  function workerTrack(worker, flow) {
+    const tracks = flow?.deployment?.workerTracks || [];
+    return tracks.find((row) => String(row?.workerId) === String(worker?.id || '')) || null;
+  }
+
+  function workMonitorStatus(worker, flow, track) {
+    const bucket = worker ? workerStatusBucket(worker) : '';
+    if (bucket === 'Inactive' || /inactive/i.test(String(track?.availability || ''))) return 'Inactive';
+    if (bucket === 'Unavailable' || trackLooksUnavailable(track)) return 'Unavailable';
+    const linked = flow || (worker?.deployment?.flowId ? resolveRequestFlow(worker.deployment.flowId, false) : null);
+    const row = track || workerTrack(worker, linked);
+    if (!track && trackLooksUnavailable(row)) return 'Unavailable';
+    if (flowIsCompleted(linked) || trackLooksCompleted(row)) return 'Completed';
+    const status = String(linked?.flowStatus || '');
+    if (status === 'job_in_progress' || status === 'extension_pending') return 'In progress';
+    if (linked && flowHasCrew(linked) && (status === 'workers_deployed' || flowCrewIsActive(linked))) return 'Deployed';
+    if (linked && (flowHasCrew(linked) || worker?.deployment?.flowId) && !flowIsDeployed(linked)) return 'Pending';
+    return '';
+  }
+
+  function attendanceFromLog(log, today) {
+    const entry = (Array.isArray(log) ? log : []).find((item) => item && item.date === today);
+    return normalizeAttendance(entry?.attendance);
+  }
+
+  function storedAttendance(worker, track) {
     const today = localDateKey();
-    return loggedDayShares(worker).reduce((sum, item) => {
-      if (!item.date || item.date === today || item.share == null) return sum;
-      return sum + Math.min(max, item.share);
-    }, 0);
+    if (worker?.workAttendance?.date === today) {
+      const mark = normalizeAttendance(worker.workAttendance.mark);
+      if (mark) return mark;
+    }
+    if (worker?.deployment?.attendance?.date === today) {
+      const mark = normalizeAttendance(worker.deployment.attendance.mark);
+      if (mark) return mark;
+    }
+    if (track?.attendanceDate === today) {
+      const mark = normalizeAttendance(track.attendance);
+      if (mark) return mark;
+    }
+    return attendanceFromLog(track?.dailyLog, today)
+      || attendanceFromLog(worker?.deployment?.dailyLog, today)
+      || attendanceFromLog(dailyLogForWorker(worker), today);
   }
 
-  function todayShareValue(worker, max) {
-    const today = localDateKey();
-    const entry = loggedDayShares(worker).find((item) => item.date === today);
-    if (!entry || entry.share == null) return 0;
-    return Math.min(max, entry.share);
+  function shownAttendance(worker, track, status) {
+    const saved = storedAttendance(worker, track);
+    if (saved) return saved;
+    if (status === 'Deployed' || status === 'In progress') return 'present';
+    return '';
   }
 
-  function todayInputMax(worker) {
-    const allowance = dailyShareMax(worker);
-    if (!allowance.ready) return 0;
-    const prior = priorShareTotal(worker, allowance.max);
-    return Math.min(allowance.max, Math.max(0, round1(100 - prior)));
+  function workPill(label) {
+    const key = String(label || 'pending').toLowerCase().replace(/\s+/g, '-');
+    return `<span class="work-pill work-pill-${key}">${escapeHtml(label)}</span>`;
   }
 
-  function harvestFillControl(worker) {
-    const id = escapeHtml(worker.id);
-    if (!workerIsOnDeployedJob(worker)) {
-      return `<div class="harvest-fill">
-        <div class="harvest-fill-head"><span>Progress</span><strong>0%</strong></div>
-        <p class="harvest-cap">Deploy this worker on a job before setting progress.</p>
-      </div>`;
-    }
-    const allowance = dailyShareMax(worker);
-    const linked = worker?.deployment?.flowId ? resolveRequestFlow(worker.deployment.flowId, false) : null;
-    if (flowIsCompleted(linked)) {
-      return `<div class="harvest-fill">
-        <div class="harvest-fill-head"><span>Progress</span><strong>100%</strong></div>
-        ${harvestMini(100, worker.id)}
-        <p class="harvest-cap">This job is completed.</p>
-      </div>`;
-    }
-    if (!allowance.ready) {
-      return `<div class="harvest-fill">
-        <div class="harvest-fill-head"><span>Progress</span><strong>0%</strong></div>
-        <p class="harvest-cap">This worker is on a client job. The progress slider appears when that job has a start date and an end date.</p>
-      </div>`;
-    }
-    if (allowance.waiting) {
-      return `<div class="harvest-fill">
-        <div class="harvest-fill-head"><span>Progress</span><strong>0%</strong></div>
-        <input type="range" min="0" max="100" step="1" class="harvest-range" style="--harvest-fill:0%" value="0" disabled aria-label="Progress for ${escapeHtml(worker.fullName)}">
-      </div>`;
-    }
-    const pct = jobProgress(worker);
-    return `<div class="harvest-fill">
-      <div class="harvest-fill-head"><span>Progress</span><strong data-harvest-label="${id}">${pct}%</strong></div>
-      <input type="range" min="0" max="100" step="1" class="harvest-range" style="--harvest-fill:${pct}%" data-harvest-input="${id}" data-harvest-max="100" value="${pct}" aria-label="Progress for ${escapeHtml(worker.fullName)}">
-      <div class="harvest-fill-actions">
-        <button type="button" class="btn-outline-sm" data-action="save-harvest" data-id="${id}">Save</button>
-        <button type="button" class="btn-outline-sm harvest-complete" data-action="complete-harvest" data-id="${id}">Completed</button>
-      </div>
+  function attendanceSwitch(workerId, mark, name) {
+    const id = escapeHtml(workerId);
+    const who = escapeHtml(name || 'this worker');
+    return `<div class="attendance-switch" role="group" aria-label="Today's attendance for ${who}">${['present', 'absent', 'late'].map((value) => `<button type="button" class="attendance-choice${mark === value ? ' is-on' : ''}" data-action="set-attendance" data-id="${id}" data-mark="${value}">${attendanceLabel(value)}</button>`).join('')}</div>`;
+  }
+
+  function monitorNote(worker, track) {
+    const note = String(track?.note || worker?.deployment?.fieldNote || worker?.unavailableReason || '').trim();
+    if (!note || /^\d+\s*%/.test(note)) return '';
+    return note;
+  }
+
+  function workStatusPanel(worker) {
+    const flow = worker?.deployment?.flowId ? resolveRequestFlow(worker.deployment.flowId, false) : null;
+    const track = workerTrack(worker, flow);
+    const named = workMonitorStatus(worker, flow, track);
+    const label = named || workerStatusBucket(worker);
+    const note = monitorNote(worker, track);
+    const showAttendance = !!named && (!!flow || !!worker?.deployment || named !== 'Inactive');
+    const attendance = showAttendance
+      ? `<div class="attendance-row"><span>Today</span>${attendanceSwitch(worker.id, shownAttendance(worker, track, named), worker.fullName)}</div>`
+      : '<p class="harvest-cap">Not on a job. Today’s attendance is set once this worker is on a request.</p>';
+    return `<div class="work-monitor">
+      <div class="work-monitor-head"><span>Work status</span>${workPill(label)}</div>
+      ${attendance}
+      ${note ? `<p class="work-note">${escapeHtml(note)}</p>` : ''}
     </div>`;
   }
 
-  function jobProgress(worker) {
-    const raw = worker?.deployment?.progress != null && worker.deployment.progress !== ''
-      ? worker.deployment.progress
-      : worker?.progress;
-    return clampProgress(raw);
+  function deploymentSummaryCounts() {
+    const Flow = flowApi();
+    const flows = Flow?.getFlowsForAgency ? Flow.getFlowsForAgency(getAgencyDisplayName(), getAgencyId()) : [];
+    const deployedIds = new Set();
+    let active = 0;
+    let completed = 0;
+    (flows || []).forEach((flow) => {
+      const status = String(flow?.flowStatus || '');
+      if (status === 'job_in_progress') active += 1;
+      if (status === 'job_completed' || status === 'rated_archived') completed += 1;
+      if (!['workers_deployed', 'job_in_progress', 'extension_pending'].includes(status)) return;
+      const ids = Array.isArray(flow?.deployment?.workerIds) ? flow.deployment.workerIds : [];
+      const tracks = Array.isArray(flow?.deployment?.workerTracks) ? flow.deployment.workerTracks : [];
+      const crew = new Set(ids.map((id) => String(id)).filter(Boolean));
+      tracks.forEach((row) => {
+        const id = String(row?.workerId || '');
+        if (id) crew.add(id);
+      });
+      if (!crew.size) return;
+      crew.forEach((id) => deployedIds.add(id));
+    });
+    return { deployed: deployedIds.size, active, completed };
   }
 
-  function harvestMini(percent, workerId) {
-    const pct = clampProgress(percent);
-    const fill = workerId ? ` data-harvest-fill="${escapeHtml(workerId)}"` : '';
-    return `<div class="harvest-mini"><div class="harvest-bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span${fill} style="width:${pct}%"></span></div><small data-harvest-label="${escapeHtml(workerId || '')}">${pct}% harvest</small></div>`;
+  function paintDeploymentSummary() {
+    const counts = deploymentSummaryCounts();
+    document.querySelectorAll('[data-deploy-count="deployed"]').forEach((el) => { el.textContent = String(counts.deployed); });
+    document.querySelectorAll('[data-deploy-count="active"]').forEach((el) => { el.textContent = String(counts.active); });
+    document.querySelectorAll('[data-deploy-count="completed"]').forEach((el) => { el.textContent = String(counts.completed); });
+  }
+
+  function setTodayAttendance(workerId, mark) {
+    const worker = findWorkerById(workerId);
+    const normalized = normalizeAttendance(mark);
+    if (!worker || !normalized) return;
+    const today = localDateKey();
+    const stamp = { date: today, mark: normalized };
+    worker.workAttendance = stamp;
+    const flow = worker.deployment?.flowId ? resolveRequestFlow(worker.deployment.flowId, true) : null;
+    const existing = workerTrack(worker, flow);
+    const entry = {
+      date: today,
+      attendance: normalized,
+      place: existing?.place || worker.deployment?.place || '',
+      note: existing?.note || worker.deployment?.fieldNote || '',
+      at: new Date().toISOString(),
+    };
+    if (worker.deployment) {
+      worker.deployment.attendance = stamp;
+      worker.deployment.dailyLog = upsertDailyLog(worker.deployment.dailyLog, entry);
+    }
+    if (flow?.deployment) {
+      const tracks = ensureWorkerTracks(flow);
+      flow.deployment.workerTracks = tracks.map((row) => (
+        String(row.workerId) === String(worker.id)
+          ? { ...row, attendance: normalized, attendanceDate: today, dailyLog: upsertDailyLog(row.dailyLog, entry) }
+          : row
+      ));
+      flowApi()?.upsertFlow(flow);
+    }
+    persistAll();
+    renderAll();
+    if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
   }
 
   function ensureWorkerTracks(flow) {
@@ -2483,6 +2580,8 @@
         progress: worker?.deployment?.progress || 0,
         scheduleMark: worker?.deployment?.scheduleMark || '',
         dailyLog: Array.isArray(worker?.deployment?.dailyLog) ? worker.deployment.dailyLog : [],
+        attendance: worker?.workAttendance?.mark || worker?.deployment?.attendance?.mark || '',
+        attendanceDate: worker?.workAttendance?.date || worker?.deployment?.attendance?.date || '',
         updatedAt: worker?.deployment?.fieldUpdatedAt || '',
       });
     });
@@ -2505,6 +2604,8 @@
       availability: row.availability || '',
       unavailableReason: row.unavailableReason || '',
       availabilityUpdatedAt: row.availabilityUpdatedAt || '',
+      attendance: normalizeAttendance(row.attendance),
+      attendanceDate: row.attendanceDate || '',
     }));
     flow.deployment.workerTracks.forEach((row) => {
       const worker = state.workers.find((item) => String(item.id) === String(row.workerId));
@@ -2518,6 +2619,10 @@
       worker.deployment.dailyLog = row.dailyLog;
       worker.deployment.fieldUpdatedAt = now;
       worker.deployment.flowId = flow.id;
+      if (row.attendance && row.attendanceDate) {
+        worker.workAttendance = { date: row.attendanceDate, mark: row.attendance };
+        worker.deployment.attendance = worker.workAttendance;
+      }
     });
     flowApi()?.upsertFlow(flow);
     persistAll();
@@ -2527,104 +2632,6 @@
     if (N) {
       N.notifyMatch('client', resolveClientRecipientId(flow), 'Crew location', `${getAgencyDisplayName()} logged where the crew worked on "${flow.jobTitle}".`, flow.jobId);
     }
-  }
-
-  function paintHarvest(workerId, progress) {
-    const pct = clampProgress(progress);
-    document.querySelectorAll(`[data-harvest-fill="${workerId}"]`).forEach((fill) => {
-      fill.style.width = `${pct}%`;
-    });
-    document.querySelectorAll(`[data-harvest-label="${workerId}"]`).forEach((label) => {
-      label.textContent = label.closest('.harvest-mini') ? `${pct}% harvest` : `${pct}%`;
-    });
-    document.querySelectorAll(`[data-harvest-input="${workerId}"]`).forEach((input) => {
-      input.style.setProperty('--harvest-fill', `${pct}%`);
-      if (document.activeElement !== input) input.value = String(pct);
-    });
-  }
-
-  function applyHarvestProgress(workerId, progress, extras = {}) {
-    const worker = state.workers.find((item) => String(item.id) === String(workerId));
-    if (!worker) return;
-    if (!workerIsOnDeployedJob(worker)) {
-      Swal.fire('Not deployed', 'Deploy this worker on a job before setting progress.', 'info');
-      return;
-    }
-    const allowance = dailyShareMax(worker);
-    if (!allowance.ready) {
-      Swal.fire('No dates yet', 'Deploy this worker on a job with a start date and an end date before setting progress.', 'info');
-      return;
-    }
-    const pct = clampProgress(progress);
-    const entered = round1(Math.max(0, pct - priorShareTotal(worker, 100)));
-    worker.progress = pct;
-    if (worker.deployment) worker.deployment.progress = pct;
-    const flow = worker.deployment?.flowId ? resolveRequestFlow(worker.deployment.flowId, true) : null;
-    if (!flow?.deployment) {
-      if (worker.deployment) {
-        worker.deployment.dailyLog = upsertDailyLog(worker.deployment.dailyLog, {
-          date: localDateKey(),
-          place: worker.deployment.place || '',
-          dayShare: entered,
-          progress: pct,
-          note: worker.deployment.fieldNote || '',
-          at: new Date().toISOString(),
-        });
-      }
-      persistAll();
-      renderAll();
-      successPopup(pct === 100 ? 'Marked complete' : 'Progress saved', `Progress is ${pct}% of the job.`);
-      return;
-    }
-    const tracks = ensureWorkerTracks(flow);
-    const today = localDateKey();
-    let matched = false;
-    const next = tracks.map((row) => {
-      if (String(row.workerId) !== String(workerId)) return row;
-      matched = true;
-      const place = row.place || '';
-      const note = extras.note != null ? extras.note : (row.note || '');
-      const status = extras.status || (pct === 100 ? 'Finished' : (row.status === 'Finished' && pct < 100 ? 'On site' : (row.status || 'Scheduled')));
-      return {
-        ...row,
-        status,
-        place,
-        note,
-        progress: pct,
-        dailyLog: upsertDailyLog(row.dailyLog, {
-          date: today,
-          place,
-          dayShare: entered,
-          progress: pct,
-          note,
-          at: new Date().toISOString(),
-        }),
-      };
-    });
-    if (!matched) {
-      const place = worker.deployment?.place || '';
-      const note = extras.note != null ? extras.note : (worker.deployment?.fieldNote || '');
-      const status = extras.status || (pct === 100 ? 'Finished' : 'On site');
-      next.push({
-        workerId,
-        name: worker.fullName || workerId,
-        status,
-        place,
-        note,
-        progress: pct,
-        scheduleMark: worker.deployment?.scheduleMark || '',
-        dailyLog: upsertDailyLog(worker.deployment?.dailyLog, {
-          date: today,
-          place,
-          dayShare: entered,
-          progress: pct,
-          note,
-          at: new Date().toISOString(),
-        }),
-      });
-    }
-    saveWorkerTracks(flow, next);
-    successPopup(pct === 100 ? 'Marked complete' : 'Progress saved', 'The client can see this on Matched workers.');
   }
 
   function promptScheduleMark(workerId) {
@@ -3079,7 +3086,7 @@
       <tr class="worker-status-space">
         <td colspan="7">
           <div class="worker-progress-panel">
-            ${harvestFillControl(w)}
+            ${workStatusPanel(w)}
             <div class="worker-status-bar">
               ${dep ? `<button type="button" class="btn-outline-sm" data-action="set-schedule" data-id="${w.id}">Schedule</button>` : ''}
               <button type="button" class="btn-outline-sm" data-action="edit-worker" data-id="${escapeHtml(w.id)}">Edit profile</button>
@@ -4085,6 +4092,10 @@
       notes: String(worker.notes || '').slice(0, 500),
       status: worker.status || 'Available',
       unavailableReason: String(worker.unavailableReason || '').slice(0, 200),
+      workAttendance: worker.workAttendance && worker.workAttendance.date ? {
+        date: String(worker.workAttendance.date),
+        mark: normalizeAttendance(worker.workAttendance.mark),
+      } : null,
       deployment: worker.deployment ? {
         flowId: String(worker.deployment.flowId || ''),
         clientName: String(worker.deployment.clientName || ''),
@@ -4092,6 +4103,10 @@
         startDate: String(worker.deployment.startDate || ''),
         endDate: String(worker.deployment.endDate || ''),
         fieldStatus: String(worker.deployment.fieldStatus || ''),
+        attendance: worker.deployment.attendance && worker.deployment.attendance.date ? {
+          date: String(worker.deployment.attendance.date),
+          mark: normalizeAttendance(worker.deployment.attendance.mark),
+        } : null,
       } : null,
       contact: String(worker.contact || worker.phone || ''),
       phone: String(worker.phone || worker.contact || ''),
@@ -4612,11 +4627,6 @@
       if (e.target.id === 'agencyMatchResultsModal') closeAgencyMatchResultsModal();
     });
 
-    document.body.addEventListener('input', (e) => {
-      const input = e.target.closest('[data-harvest-input]');
-      if (!input) return;
-      paintHarvest(input.dataset.harvestInput, input.value);
-    });
     document.body.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
@@ -4811,10 +4821,8 @@
       }
       if (action === 'edit-worker') openWorkerModal(id);
       if (action === 'set-worker-status') promptWorkerStatus(id);
-      if (action === 'save-harvest' || action === 'complete-harvest') {
-        const worker = state.workers.find((item) => String(item.id) === String(id));
-        const typed = document.querySelector(`[data-harvest-input="${id}"]`)?.value;
-        applyHarvestProgress(id, action === 'complete-harvest' ? 100 : typed, {});
+      if (action === 'set-attendance') {
+        setTodayAttendance(id, btn.dataset.mark);
         return;
       }
       if (action === 'set-schedule') {

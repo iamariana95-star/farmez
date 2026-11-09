@@ -606,7 +606,7 @@
         .firebase-match-list li:last-child { border-bottom: none; }
         .firebase-match-list .score { font-weight: 700; color: #1f7b3e; white-space: nowrap; }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110n">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110r">
 </head>
 <body>
 
@@ -821,6 +821,11 @@
                         <tbody id="dashboardRequestsPreview"></tbody>
                     </table>
                 </div>
+            </div>
+            <div class="deploy-summary" aria-label="Deployment summary">
+                <article class="deploy-summary-card"><span>Deployed workers</span><strong data-deploy-count="deployed">0</strong></article>
+                <article class="deploy-summary-card"><span>Active deployments</span><strong data-deploy-count="active">0</strong></article>
+                <article class="deploy-summary-card"><span>Completed jobs</span><strong data-deploy-count="completed">0</strong></article>
             </div>
             <div class="chart-card section-block" style="padding:0; overflow:hidden;">
                 <div style="padding:20px 20px 0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
@@ -1275,7 +1280,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/agency-verified-portal.js?v=20261110p"></script>
+<script src="js/agency-verified-portal.js?v=20261110r"></script>
     <script src="js/agency-verified-dashboard.boot.js?v=20261030k"></script>
 </body>
 </html>

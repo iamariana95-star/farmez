@@ -932,7 +932,7 @@
         .help-ticket-btn:hover { background: #145c2c; }
         @media (max-width: 1100px) { .agency-cards-grid, .analytics-grid { grid-template-columns: 1fr; } .messages-layout { grid-template-columns: 1fr; } .two-col-dashboard { grid-template-columns: 1fr; } .help-support-grid { grid-template-columns: 1fr; } }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110n">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110r">
 </head>
 <body>
 
@@ -1029,6 +1029,12 @@
                         <tbody id="agreementsInPlaceBody"></tbody>
                     </table>
                 </div>
+            </div>
+
+            <div class="deploy-summary" aria-label="Deployment summary">
+                <article class="deploy-summary-card"><span>Deployed workers</span><strong data-deploy-count="deployed">0</strong></article>
+                <article class="deploy-summary-card"><span>Active deployments</span><strong data-deploy-count="active">0</strong></article>
+                <article class="deploy-summary-card"><span>Completed jobs</span><strong data-deploy-count="completed">0</strong></article>
             </div>
 
             <div class="chart-card section-block" style="padding:0; overflow:hidden;">
@@ -1150,8 +1156,13 @@
                 <div class="dashboard-header-row">
                     <div class="welcome-area">
                         <h1>Matched workers</h1>
-                        <p>Workers from agencies you have a contract with, grouped by job.</p>
+                        <p>Workers from agencies you have a contract with, grouped by job. Work status and today’s attendance come from the agency.</p>
                     </div>
+                </div>
+                <div class="deploy-summary" aria-label="Deployment summary">
+                    <article class="deploy-summary-card"><span>Deployed workers</span><strong data-deploy-count="deployed">0</strong></article>
+                    <article class="deploy-summary-card"><span>Active deployments</span><strong data-deploy-count="active">0</strong></article>
+                    <article class="deploy-summary-card"><span>Completed jobs</span><strong data-deploy-count="completed">0</strong></article>
                 </div>
                 <div id="matchedCrewList"></div>
             </div>
@@ -1559,7 +1570,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/client-verified-portal.js?v=20261110q"></script>
+<script src="js/client-verified-portal.js?v=20261110r"></script>
     <script src="js/farmez-place-map.js?v=20261028aa"></script>
     <script src="js/client-verified-dashboard.boot.js?v=20261106p"></script>
 </body>
