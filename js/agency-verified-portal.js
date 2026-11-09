@@ -984,7 +984,8 @@
       const tracks = Array.isArray(dep.workerTracks) ? dep.workerTracks : [];
       const ids = Array.isArray(dep.workerIds) ? dep.workerIds : [];
       if (!tracks.length && !ids.length) return;
-      if (!flowIsDeployed(flow)) return;
+      const kept = ['workers_deployed', 'job_in_progress', 'extension_pending'];
+      if (!kept.includes(String(flow.flowStatus || ''))) return;
       const people = new Map();
       ids.forEach((id) => {
         if (id == null || id === '') return;
@@ -1129,7 +1130,17 @@
         return;
       }
       const flow = Flow.getFlowById(flowId);
-      if (!flow || flowIsDeployed(flow)) return;
+      const flowStatus = String(flow?.flowStatus || '');
+      const ended = !flow || ['job_completed', 'rated_archived', 'terminated_by_parties', 'rejected'].includes(flowStatus)
+        || ['completed', 'released'].includes(String(flow?.deployment?.status || ''));
+      if (ended) {
+        if (worker.status !== 'Inactive') worker.status = worker.status === 'Unavailable' ? 'Unavailable' : 'Available';
+        if (worker.status === 'Unavailable') worker.statusBeforeLeave = 'Available';
+        worker.deployment = null;
+        worker.progress = 0;
+        return;
+      }
+      if (flowIsDeployed(flow)) return;
       if (worker.status === 'Deployed' || worker.status === 'Assigned') worker.status = 'Available';
       else if (worker.statusBeforeLeave === 'Deployed' || worker.statusBeforeLeave === 'Assigned') worker.statusBeforeLeave = 'Available';
       worker.deployment = null;
@@ -1173,9 +1184,28 @@
     });
   }
 
+  function canonicalStatusName(status) {
+    const raw = String(status || '').trim().toLowerCase();
+    if (raw === 'deployed' || raw === 'assigned') return 'Deployed';
+    if (raw === 'unavailable') return 'Unavailable';
+    if (raw === 'inactive' || raw === 'rejected') return 'Inactive';
+    return 'Available';
+  }
+
+  function workerStatusBucket(worker) {
+    const named = canonicalStatusName(worker?.status);
+    if (named === 'Inactive' || named === 'Unavailable') return named;
+    if (named === 'Deployed' || workerIsOnDeployedJob(worker)) return 'Deployed';
+    return 'Available';
+  }
+
+  function findWorkerById(id) {
+    return (state.workers || []).find((worker) => String(worker.id) === String(id)) || null;
+  }
+
   function normalizeWorkerRecord(w) {
     if (!w || typeof w !== 'object') return null;
-    if (w.status === 'Assigned') w.status = 'Deployed';
+    w.status = canonicalStatusName(w.status);
     if (!w.street && w.location) {
       const parts = String(w.location).split(',').map((s) => s.trim()).filter(Boolean);
       w.street = w.street || parts[0] || '';
@@ -1438,8 +1468,11 @@
     if ((status === F?.OFFER_CONFIRMED || status === F?.WORKERS_CONFIRMED) && !hasContract) {
       return `<button type="button" class="btn-outline-sm btn-accept" data-action="upload-contract-request" data-id="${id}">Release contract</button>`;
     }
-    if (clientAgreed && status !== F?.WORKERS_DEPLOYED && status !== F?.JOB_IN_PROGRESS && status !== F?.JOB_COMPLETED) {
+    if (clientAgreed && status !== F?.WORKERS_DEPLOYED && status !== F?.JOB_IN_PROGRESS && status !== F?.JOB_COMPLETED && status !== F?.EXTENSION_PENDING) {
       return `<button type="button" class="btn-outline-sm btn-accept" data-action="confirm-deploy" data-id="${id}">Deploy workers</button>`;
+    }
+    if (status === F?.WORKERS_DEPLOYED || status === F?.JOB_IN_PROGRESS || status === F?.EXTENSION_PENDING || record.status === 'Workers Deployed' || record.status === 'Job In Progress') {
+      return `<button type="button" class="btn-outline-sm" disabled>Workers deployed</button>`;
     }
     return '';
   }
@@ -1572,6 +1605,7 @@
       actionHtml += btn('upload-contract-request', 'Release contract', 'btn-accept');
     }
     if (canDeploy) actionHtml += btn('confirm-deploy', 'Deploy workers', 'btn-accept');
+    if (isDeployed || isInProgress || isExtPending) actionHtml += `<button type="button" class="btn-outline-sm" disabled>Workers deployed</button>`;
     if (contractReady && !hasContract && !isIncoming && !isApproved) actionHtml += btn('upload-contract-request', 'Release contract');
     if (contractReady && hasContract && !clientAgreed && (fs === F?.REVISION_REQUESTED || fs === F?.CONTRACT_PENDING || isOfferConfirmed || isWorkersConfirmed)) {
       actionHtml += btn('upload-contract-request', 'Update contract');
@@ -1622,20 +1656,28 @@
   }
 
   function workerMatchesRequest(worker, record) {
-    const status = String(worker?.status || '').trim().toLowerCase();
-    if (status !== 'available' && status !== 'active') return false;
+    if (workerStatusBucket(worker) !== 'Available') return false;
+    const otherJob = worker?.deployment?.flowId && String(worker.deployment.flowId) !== String(record?.flowId || record?.id || '');
+    if (otherJob) return false;
     return workerMeetsSkillRequest(worker, record);
   }
 
   function matchingWorkersHtml(record) {
     const matches = (state.workers || [])
-      .filter((worker) => workerMatchesRequest(worker, record))
+      .filter((worker) => {
+        const sameJob = worker?.deployment?.flowId && String(worker.deployment.flowId) === String(record.flowId || record.id || '');
+        return sameJob || workerMatchesRequest(worker, record);
+      })
       .sort((a, b) => (Number(b.experience) || 0) - (Number(a.experience) || 0));
     const pay = formatPesoRate(record.hourlyRate);
     const skills = requestSkillNames(record).join(', ') || record.workType || 'this job';
     const years = Number(record.experienceYears) || 0;
     const note = `<p class="match-crew-note">Type of work: ${escapeHtml(record.workType || '—')}. Skills: ${escapeHtml(skills)}. Daily rate: ${pay}. Experience wanted: ${years} ${years === 1 ? 'year' : 'years'}.</p>`;
-    const head = `<div class="match-crew-head"><button type="button" class="btn-outline-sm" data-action="select-all-matches">All</button><button type="button" class="btn-outline-sm btn-accept" data-action="deploy-matched">Deploy</button></div>`;
+    const alreadyDeployed = ['workers_deployed', 'job_in_progress', 'extension_pending', 'job_completed'].includes(String(record.flowStatus || ''))
+      || /workers deployed|job in progress|completed/i.test(String(record.status || ''));
+    const head = alreadyDeployed
+      ? `<div class="match-crew-head"><button type="button" class="btn-outline-sm" disabled>Workers deployed</button></div>`
+      : `<div class="match-crew-head"><button type="button" class="btn-outline-sm" data-action="select-all-matches">All</button><button type="button" class="btn-outline-sm btn-accept" data-action="deploy-matched">Deploy</button></div>`;
     if (!matches.length) {
       return `${head}${note}<p class="match-worker-empty">No available worker matches this request yet. Add a worker with ${escapeHtml(skills)} to show them here.</p>`;
     }
@@ -1644,8 +1686,9 @@
       const place = worker.location || [worker.city, worker.province].filter(Boolean).join(', ') || 'Location not added';
       const wanted = Number(worker.dailyRate) > 0 ? formatPesoRate(worker.dailyRate) : 'Daily rate not added';
       const busy = workerBusyHint(worker, record);
-      return `<label class="match-worker${busy ? ' is-busy' : ''}">
-        <input type="checkbox" class="match-worker-check" value="${escapeHtml(worker.id)}" ${busy ? 'disabled' : ''}>
+      const locked = alreadyDeployed || workerStatusBucket(worker) !== 'Available' || !!busy;
+      return `<label class="match-worker${locked ? ' is-busy' : ''}">
+        <input type="checkbox" class="match-worker-check" value="${escapeHtml(worker.id)}" ${locked ? 'disabled' : ''}>
         <span class="match-worker-copy">
           <strong>${escapeHtml(worker.fullName || 'Worker')}</strong>
           <span>${escapeHtml(workerSkillNames(worker).join(', ') || 'No skills listed')}</span>
@@ -1916,7 +1959,7 @@
     return ordered.map((w) => {
       const busy = workerBusyHint(w, flow);
       const meets = workerMeetsSkillRequest(w, flow);
-      const available = String(w.status || '').trim().toLowerCase() === 'available' || String(w.status || '').trim().toLowerCase() === 'active';
+      const available = workerStatusBucket(w) === 'Available';
       const disabled = !isAgencyVerified() || !available || !!busy;
       const contactBits = [w.contact, w.communityContact ? `via ${w.communityContact}` : ''].filter(Boolean).join(' · ');
       const badge = meets ? '<span class="match-badge match-high">Meets skills</span>' : '';
@@ -2510,6 +2553,15 @@
       ? chosenIds
       : [...document.querySelectorAll('.deploy-worker-check:checked')].map((c) => c.value);
     if (!ids.length) return Swal.fire('Select workers', 'Choose at least one worker to assign.', 'warning');
+    const alreadyOut = ids.map((id) => findWorkerById(id)).filter((worker) => {
+      if (!worker) return false;
+      if (workerStatusBucket(worker) === 'Inactive' || workerStatusBucket(worker) === 'Unavailable') return true;
+      return worker.deployment?.flowId && String(worker.deployment.flowId) !== String(flow.id);
+    });
+    if (alreadyOut.length) {
+      const names = alreadyOut.map((worker) => worker.fullName || worker.id).join(', ');
+      return Swal.fire('Already deployed', `${names} cannot be sent to another job until that job ends or their status changes.`, 'warning');
+    }
 
     let resolvedEnd = flow.endDate || '';
     if (!resolvedEnd && flow.startDate) {
@@ -2525,7 +2577,7 @@
     }
 
     ids.forEach((wid) => {
-      const w = state.workers.find((x) => x.id === wid);
+      const w = findWorkerById(wid);
       if (w) {
         w.status = 'Deployed';
         w.deployment = {
@@ -2541,7 +2593,7 @@
     });
 
     const workerTracks = ids.map((wid) => {
-      const worker = state.workers.find((item) => item.id === wid);
+      const worker = findWorkerById(wid);
       return {
         workerId: wid,
         name: worker?.fullName || wid,
@@ -2552,7 +2604,7 @@
       };
     });
     ids.forEach((wid) => {
-      const worker = state.workers.find((item) => item.id === wid);
+      const worker = findWorkerById(wid);
       if (worker?.deployment) {
         worker.deployment.fieldStatus = 'Scheduled';
         worker.deployment.fieldNote = '';
@@ -2707,8 +2759,10 @@
     mountTabFilters();
     const tbody = document.getElementById('workerPoolBody');
     if (!tbody) return;
+    releaseWorkersNotYetDeployed();
     state.workers = (state.workers || []).map(normalizeWorkerRecord).filter(Boolean);
     state.workers.forEach((worker) => {
+      worker.status = workerStatusBucket(worker);
       if (!workerIsOnDeployedJob(worker)) return;
       const span = deploymentWindow(worker);
       if (!worker.deployment) return;
@@ -2717,7 +2771,7 @@
     });
     let rows = state.workers.slice();
     if (state.workerStatusFilter && state.workerStatusFilter !== 'all') {
-      rows = rows.filter((w) => w.status === state.workerStatusFilter);
+      rows = rows.filter((w) => workerStatusBucket(w) === state.workerStatusFilter);
     }
     rows = applyTabFilters(rows, 'workerPool', (w) => w.createdAt || '', (w) => w.fullName, { skipDates: true });
     const range = getTabFilter('workerPool');
@@ -4162,7 +4216,7 @@
         Flow.terminateArrangement(flow, { by: 'agency', reason: res.value || '' });
         const workerIds = flow.deployment?.workerIds || [];
         workerIds.forEach((wid) => {
-          const w = state.workers.find((x) => x.id === wid);
+          const w = findWorkerById(wid);
           if (w && (w.status === 'Assigned' || w.status === 'Deployed')) {
             w.status = 'Available';
             w.deployment = null;
@@ -4291,7 +4345,7 @@
         if (flow) {
           flowApi().updateJobStatus(flow, 'job_completed');
           (flow.deployment?.workerIds || []).forEach((wid) => {
-            const w = state.workers.find((x) => x.id === wid);
+            const w = findWorkerById(wid);
             if (w) { w.status = 'Available'; w.deployment = null; }
           });
           syncRequestsFromFlow(); renderAll(); successPopup('Completed', 'Job marked completed. Client can confirm and rate.');
@@ -4447,6 +4501,8 @@
     document.getElementById('workerStatusFilters')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-worker-status]');
       if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
       state.workerStatusFilter = btn.dataset.workerStatus || 'all';
       document.querySelectorAll('#workerStatusFilters .status-filter').forEach((b) => b.classList.toggle('active', b === btn));
       renderWorkerPool();
