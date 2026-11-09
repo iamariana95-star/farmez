@@ -428,17 +428,7 @@
     const payload = {};
     if (state.rosterReady) {
       payload.available_workers = (state.workers || []).filter((worker) => worker.status === 'Available').length;
-      payload.crew = (state.workers || []).slice(0, 80).map((worker) => ({
-        id: String(worker.id || ''),
-        fullName: String(worker.fullName || ''),
-        skills: (worker.skills || []).slice(0, 12).map((skill) => String(skill)),
-        location: String(worker.location || [worker.city, worker.province].filter(Boolean).join(', ')),
-        dailyRate: Number(worker.dailyRate) || 0,
-        experience: Number(worker.experience) || 0,
-        status: worker.status || 'Available',
-        contact: String(worker.contact || worker.phone || ''),
-        phone: String(worker.phone || worker.contact || ''),
-      }));
+      payload.crew = (state.workers || []).slice(0, 80).map(crewSnapshot);
     }
     if (Array.isArray(profile.serviceAreas) && profile.serviceAreas.length) payload.service_areas = profile.serviceAreas.slice();
     if (Array.isArray(profile.services) && profile.services.length) payload.job_types = profile.services.slice();
@@ -753,7 +743,11 @@
     if (id && window.farmezAPI?.getWorkersByAgency) {
       try {
         const rows = await window.farmezAPI.getWorkersByAgency(id);
-        remoteWorkers = (rows || []).map(workerFromRemote).filter(Boolean);
+        remoteWorkers = (rows || []).map((row) => {
+          const worker = workerFromRemote(row);
+          if (worker) worker.firestoreId = String(row.firestoreId || row.id || worker.id || '');
+          return worker;
+        }).filter(Boolean);
       } catch (e) { /* roster stays empty until it can be read */ }
     }
     if (!remoteWorkers.length && remote && Array.isArray(remote.crew)) {
@@ -767,15 +761,26 @@
         const saved = localById.get(String(remote.id));
         if (!saved) return remote;
         const contact = (!saved.contact || neatSeedContact(saved)) ? (remote.contact || saved.contact || '') : (saved.contact || remote.contact || '');
-        return {
+        const skills = Array.isArray(saved.skills) && saved.skills.length ? saved.skills : remote.skills;
+        return normalizeWorkerRecord({
           ...remote,
+          fullName: saved.fullName || remote.fullName,
+          street: saved.street || remote.street || '',
+          city: saved.city || remote.city || '',
+          province: saved.province || remote.province || '',
+          location: saved.location || remote.location || '',
+          skills,
+          dailyRate: Number(saved.dailyRate) > 0 ? Number(saved.dailyRate) : remote.dailyRate,
+          experience: saved.experience != null && saved.experience !== '' ? saved.experience : remote.experience,
+          notes: saved.notes != null ? saved.notes : (remote.notes || ''),
           deployment: saved.deployment || null,
           status: saved.status || remote.status,
           progress: saved.progress,
           unavailableReason: saved.unavailableReason || '',
+          firestoreId: saved.firestoreId || remote.firestoreId || '',
           contact,
           phone: contact || remote.phone || '',
-        };
+        });
       });
       const extras = local.filter((worker) => !remoteIds.has(String(worker.id)) && !SAMPLE_WORKER_IDS.has(String(worker.id)));
       state.workers = merged.concat(extras);
@@ -1162,7 +1167,9 @@
       dailyRate: Number(row.dailyRate || row.daily_rate) || 0,
       contact: row.contact || row.phone || '',
       phone: row.phone || row.contact || '',
+      notes: row.notes || '',
       email: row.email || '',
+      firestoreId: row.firestoreId || '',
     });
   }
 
@@ -2736,7 +2743,8 @@
             ${harvestFillControl(w)}
             <div class="worker-status-bar">
               ${dep ? `<button type="button" class="btn-outline-sm" data-action="set-schedule" data-id="${w.id}">Schedule</button>` : ''}
-              <button type="button" class="btn-outline-sm worker-status-end" data-action="set-worker-status" data-id="${w.id}">Change status</button>
+              <button type="button" class="btn-outline-sm" data-action="edit-worker" data-id="${escapeHtml(w.id)}">Edit profile</button>
+              <button type="button" class="btn-outline-sm worker-status-end" data-action="set-worker-status" data-id="${escapeHtml(w.id)}">Change status</button>
             </div>
           </div>
         </td>
@@ -3695,6 +3703,36 @@
     return `+63 ${digits}`;
   }
 
+  function crewSnapshot(worker) {
+    return {
+      id: String(worker.id || ''),
+      firestoreId: String(worker.firestoreId || ''),
+      fullName: String(worker.fullName || ''),
+      skills: (worker.skills || []).slice(0, 12).map((skill) => String(skill)),
+      street: String(worker.street || ''),
+      city: String(worker.city || ''),
+      province: String(worker.province || ''),
+      location: String(worker.location || [worker.street, worker.city, worker.province].filter(Boolean).join(', ')),
+      dailyRate: Number(worker.dailyRate) || 0,
+      experience: Number(worker.experience) || 0,
+      notes: String(worker.notes || '').slice(0, 500),
+      status: worker.status || 'Available',
+      contact: String(worker.contact || worker.phone || ''),
+      phone: String(worker.phone || worker.contact || ''),
+    };
+  }
+
+  function publishEditedWorker(worker) {
+    const api = window.farmezAPI;
+    const docId = String(worker?.firestoreId || worker?.id || '');
+    if (!api?.updateWorker || !docId) return;
+    const snap = crewSnapshot(worker);
+    delete snap.firestoreId;
+    api.updateWorker(docId, snap).catch((err) => {
+      console.warn('Worker profile cloud save skipped', err);
+    });
+  }
+
   function openWorkerModal(workerId) {
     state.editingWorkerId = workerId || null;
     const modal = document.getElementById('addWorkerModal');
@@ -3703,7 +3741,7 @@
     const form = document.getElementById('addWorkerForm');
     if (!modal || !form) return;
     if (workerId) {
-      const w = state.workers.find((x) => x.id === workerId);
+      const w = state.workers.find((x) => String(x.id) === String(workerId));
       if (!w) return;
       document.getElementById('editingWorkerId').value = workerId;
       document.getElementById('workerName').value = w.fullName || '';
@@ -4524,8 +4562,10 @@
         notes: document.getElementById('workerNotes')?.value?.trim() || '',
       };
       if (editId) {
-        const w = state.workers.find((x) => x.id === editId);
-        if (w) Object.assign(w, shared, { fullName });
+        const w = state.workers.find((x) => String(x.id) === String(editId));
+        if (!w) return Swal.fire('Not found', 'This worker is no longer in the list.', 'warning');
+        Object.assign(w, shared, { fullName, location: shared.location });
+        publishEditedWorker(w);
         successPopup('Saved', 'Worker profile updated.');
       } else {
         state.workers.push({

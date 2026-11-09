@@ -104,9 +104,18 @@ async function addWorker(data) {
 
 const getWorker           = (id)    => getDocument("workers", id);
 const updateWorker        = (id, d) => updateDocument("workers", id, d);
-const getWorkersByAgency  = (aid)   => queryDocuments("workers", [
-  { field: "agency_id", op: "==", value: aid }
-]);
+async function getWorkersByAgency(aid) {
+  const q = query(collection(db, "workers"), where("agency_id", "==", aid));
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => {
+    const data = d.data() || {};
+    return {
+      ...data,
+      id: data.id || d.id,
+      firestoreId: d.id,
+    };
+  });
+}
 const getAllWorkers        = ()      => queryDocuments("workers");
 
 /* ═══════════════════════════════════════════

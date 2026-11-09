@@ -17,7 +17,7 @@ import {
   getAdmin, getAllAdmins, createAdmin,
   addNotification, subscribeNotifications,
   queryDocuments
-} from "./firebase-db-service.js?v=20260304c";
+} from "./firebase-db-service.js?v=20261110a";
 import {
   createLaborRequest, getLaborRequest, updateLaborRequest,
   getLaborRequestsByClient, getAllLaborRequests, subscribeLaborRequests,
