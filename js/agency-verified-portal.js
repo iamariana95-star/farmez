@@ -1490,7 +1490,7 @@
       return `<button type="button" class="btn-outline-sm btn-accept" data-action="confirm-deploy" data-id="${id}">Deploy workers</button>`;
     }
     if (status === F?.WORKERS_DEPLOYED || status === F?.JOB_IN_PROGRESS || status === F?.EXTENSION_PENDING || record.status === 'Workers Deployed' || record.status === 'Job In Progress') {
-      return `<button type="button" class="btn-outline-sm" disabled>Workers deployed</button>`;
+      return `<button type="button" class="btn-outline-sm" data-action="open-progress" data-id="${id}">Open</button><button type="button" class="btn-outline-sm btn-accept" data-action="add-worker" data-id="${id}">Add worker</button>`;
     }
     return '';
   }
@@ -1552,11 +1552,11 @@
       <tr class="confirm-row" role="button" tabindex="0" aria-label="Review ${escapeHtml(r.clientName)} request" data-action="view-request" data-id="${escapeHtml(r.flowId || r.id)}">
         <td>${escapeHtml(shortRequestCode(r))}</td><td>${escapeHtml(r.clientName)}</td><td>${escapeHtml(r.jobTitle)}</td>
         <td>${escapeHtml(r.workType)}</td><td>${locationHtml(r)}</td><td>${r.workersNeeded}</td>
-        <td>${formatPesoRate(r.hourlyRate)}</td><td>${formatDateTime(r.receivedAt)}</td>
+        <td>${formatPesoRate(r.hourlyRate)}</td><td>${formatDate(r.startDate || r.dateNeeded)}</td><td>${formatDate(r.endDate) || '—'}</td>
         <td><span class="status-badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span></td>
         <td class="action-cell">${jobPostingActions(r)}</td>
       </tr>`).join('')
-      : '<tr><td colspan="10" class="empty-cell">No client requests for this filter.</td></tr>';
+      : '<tr><td colspan="11" class="empty-cell">No client requests for this filter.</td></tr>';
     fillCityLabels(tbody);
   }
 
@@ -1626,7 +1626,7 @@
       actionHtml += btn('upload-contract-request', 'Release contract', 'btn-accept');
     }
     if (canDeploy) actionHtml += btn('confirm-deploy', 'Deploy workers', 'btn-accept');
-    if (hasCrew && (isDeployed || isInProgress || isExtPending)) actionHtml += `<button type="button" class="btn-outline-sm" disabled>Workers deployed</button>`;
+    if (hasCrew && (isDeployed || isInProgress || isExtPending) && !isCompleted) actionHtml += btn('add-worker', 'Add worker', 'btn-accept');
     if (contractReady && !hasContract && !isIncoming && !isApproved) actionHtml += btn('upload-contract-request', 'Release contract');
     if (contractReady && hasContract && !clientAgreed && (fs === F?.REVISION_REQUESTED || fs === F?.CONTRACT_PENDING || isOfferConfirmed || isWorkersConfirmed)) {
       actionHtml += btn('upload-contract-request', 'Update contract');
@@ -1866,14 +1866,37 @@
       <p class="match-crew-note">Workers deployed: ${escapeHtml(names)}. ${done ? 'This job is completed.' : 'Workers still on the job show as ongoing.'}</p>
       ${rows}
       ${dateControls}
+      ${state.workerPickMode === 'add' ? addWorkerPickerHtml(flow) : ''}
       <div class="match-crew-head">${complete}</div>
     </div>`;
+  }
+
+  function addWorkerPickerHtml(flow) {
+    const onJob = new Set((flow?.deployment?.workerIds || []).map(String));
+    const people = (state.workers || []).filter((worker) => workerStatusBucket(worker) === 'Available' && !onJob.has(String(worker.id)));
+    const flowId = escapeHtml(flow?.id || '');
+    if (!people.length) {
+      return '<p class="match-worker-empty">No available workers to add. Set a worker to Available, then add them here.</p>';
+    }
+    const cards = people.map((worker) => {
+      const years = Number(worker.experience) || 0;
+      return `<label class="match-worker">
+        <input type="checkbox" class="match-worker-check" value="${escapeHtml(worker.id)}">
+        <span class="match-worker-copy">
+          <strong>${escapeHtml(worker.fullName || 'Worker')}</strong>
+          <span>${escapeHtml(workerSkillNames(worker).slice(0, 3).join(', ') || 'No skills listed')}</span>
+          <span>${years} ${years === 1 ? 'year' : 'years'}</span>
+        </span>
+      </label>`;
+    }).join('');
+    return `<p class="match-crew-note">Choose a replacement for a worker who was called away or injured.</p>${cards}<div class="match-crew-head"><button type="button" class="btn-outline-sm btn-accept" data-action="confirm-add-worker" data-id="${flowId}">Add selected</button></div>`;
   }
 
   function closeRequestDetailModal() {
     const modal = document.getElementById('requestDetailModal');
     if (modal) modal.style.display = 'none';
     state.activeDetailFlowId = null;
+    state.workerPickMode = null;
   }
 
   function workerLabel(id) {
@@ -2838,11 +2861,28 @@
       if (worker) publishEditedWorker(worker);
     });
 
-    const keepProgress = flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS;
+    const adding = state.workerPickMode === 'add';
+    const priorStatus = flow.flowStatus;
+    const priorIds = (flow.deployment?.workerIds || []).map(String);
+    const priorTracks = Array.isArray(flow.deployment?.workerTracks) ? flow.deployment.workerTracks : [];
+    const nextIds = adding ? [...new Set([...priorIds, ...ids.map(String)])] : ids;
+    const addedTracks = (adding ? ids.filter((id) => !priorIds.includes(String(id))) : ids).map((wid) => {
+      const worker = findWorkerById(wid);
+      return {
+        workerId: wid,
+        name: worker?.fullName || wid,
+        status: 'Scheduled',
+        note: '',
+        progress: clampProgress(worker?.progress),
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    const nextTracks = adding ? priorTracks.concat(addedTracks) : workerTracks;
+    const keepProgress = priorStatus === Flow.FLOW.JOB_IN_PROGRESS;
     Flow.deployWorkers(flow, {
-      workersAssigned: ids.length,
-      workerIds: ids,
-      workerTracks,
+      workersAssigned: nextIds.length,
+      workerIds: nextIds,
+      workerTracks: nextTracks,
       startDate: flow.startDate,
       endDate: resolvedEnd,
       agencyContactPerson: document.getElementById('deployContactPerson')?.value?.trim() || state.profile.repName,
@@ -2850,16 +2890,19 @@
     });
     if (keepProgress && flow.contract) {
       Flow.updateJobStatus(flow, 'job_in_progress');
+    } else if (adding && priorStatus === Flow.FLOW.EXTENSION_PENDING) {
+      Flow.setFlowStatus(flow, Flow.FLOW.EXTENSION_PENDING);
     }
+    state.workerPickMode = null;
 
     let asg = state.assignments.find((a) => a.requestId === flow.id || a.requestId === flow.jobId);
     if (!asg) {
-      asg = { id: 'ASG-' + Date.now(), requestId: flow.id, clientName: flow.clientName, jobTitle: flow.jobTitle, assignedCount: ids.length, workerIds: ids, location: flow.location, startDate: flow.startDate, endDate: resolvedEnd, status: 'Deployed' };
+      asg = { id: 'ASG-' + Date.now(), requestId: flow.id, clientName: flow.clientName, jobTitle: flow.jobTitle, assignedCount: nextIds.length, workerIds: nextIds, location: flow.location, startDate: flow.startDate, endDate: resolvedEnd, status: keepProgress ? 'In Progress' : 'Deployed' };
       state.assignments.unshift(asg);
     } else {
-      asg.workerIds = [...new Set([...(asg.workerIds || []), ...ids])];
+      asg.workerIds = [...new Set([...(asg.workerIds || []).map(String), ...nextIds.map(String)])];
       asg.assignedCount = asg.workerIds.length;
-      asg.status = 'Deployed';
+      if (!keepProgress && asg.status !== 'In Progress') asg.status = 'Deployed';
     }
 
     persistAll();
@@ -2868,7 +2911,7 @@
     renderAll();
     const stillOpen = state.activeDetailFlowId || flow.id;
     if (stillOpen) openRequestDetailModal(stillOpen);
-    successPopup('Deployed', `${ids.length} worker(s) deployed. This request now says Workers deployed.`);
+    successPopup(adding ? 'Worker added' : 'Deployed', adding ? `${ids.length} more worker(s) added to this job.` : `${ids.length} worker(s) deployed. This request now says Workers deployed.`);
     const N = notifyApi();
     const clientId = resolveClientRecipientId(flow);
     if (N) {
@@ -3053,27 +3096,27 @@
     const preview = document.getElementById('dashboardAssignmentsPreview');
     const rows = applyTabFilters(state.assignments, 'assignments', (a) => a.startDate, (a) => a.clientName || a.jobTitle);
     const rowHtml = rows.map((a) => `
-      <tr>
+      <tr class="confirm-row" role="button" tabindex="0" data-action="open-progress" data-id="${escapeHtml(a.requestId || a.id)}">
         <td>${escapeHtml(a.id)}</td><td>${escapeHtml(a.clientName)}</td><td>${escapeHtml(a.jobTitle)}</td>
         <td>${a.assignedCount || (a.workerIds || []).length}</td><td>${escapeHtml(a.location)}</td>
         <td>${formatDate(a.startDate)}</td><td>${formatDate(a.endDate)}</td>
         <td><span class="status-badge ${statusClass(a.status)}">${escapeHtml(a.status)}</span></td>
         <td>
-          <button type="button" class="btn-outline-sm" data-action="view-assignment" data-id="${a.id}">Track</button>
-          <button type="button" class="btn-outline-sm" data-action="update-assignment" data-id="${a.id}" ${!isAgencyVerified() ? 'disabled' : ''}>Update</button>
+          <button type="button" class="btn-outline-sm" data-action="open-progress" data-id="${escapeHtml(a.requestId || a.id)}">Open</button>
+          <button type="button" class="btn-outline-sm btn-accept" data-action="add-worker" data-id="${escapeHtml(a.requestId || a.id)}">Add worker</button>
         </td>
       </tr>`).join('');
     if (tbody) tbody.innerHTML = rowHtml || '<tr><td colspan="9" class="empty-cell">No assignments match your search.</td></tr>';
     if (preview) {
       preview.innerHTML = state.assignments.slice(0, 5).map((a) => `
-        <tr>
+        <tr class="confirm-row" role="button" tabindex="0" data-action="open-progress" data-id="${escapeHtml(a.requestId || a.id)}">
           <td><strong>${escapeHtml(a.jobTitle)}</strong></td>
           <td>${escapeHtml(a.clientName)}</td>
           <td>${a.assignedCount || (a.workerIds || []).length}</td>
           <td>${escapeHtml(a.location)}</td>
           <td><span class="status-badge ${statusClass(a.status)}">${escapeHtml(a.status)}</span></td>
           <td>${formatDate(a.startDate)}</td>
-          <td><button type="button" class="btn-outline-sm" data-action="view-assignment" data-id="${a.id}">Track</button></td>
+          <td><button type="button" class="btn-outline-sm" data-action="open-progress" data-id="${escapeHtml(a.requestId || a.id)}">Open</button></td>
         </tr>`).join('') || '<tr><td colspan="7" class="empty-cell">No active assignments yet.</td></tr>';
     }
   }
@@ -4603,7 +4646,24 @@
       if (action === 'approve-request') approveRequest(id);
       if (action === 'accept-request') approveRequest(id);
       if (action === 'decline-request') declineRequest(id);
-      if (action === 'view-request') openRequestDetailModal(id);
+      if (action === 'view-request' || action === 'open-progress') {
+        state.workerPickMode = null;
+        openRequestDetailModal(id);
+      }
+      if (action === 'add-worker') {
+        state.workerPickMode = 'add';
+        openRequestDetailModal(id);
+      }
+      if (action === 'confirm-add-worker') {
+        const picked = [...document.querySelectorAll('#requestMatchCrew .match-worker-check:checked')].map((box) => box.value);
+        if (!picked.length) {
+          Swal.fire('Select a worker', 'Check the worker to add to this job.', 'info');
+          return;
+        }
+        state.activeDeployFlowId = id;
+        state.workerPickMode = 'add';
+        confirmDeployWorkers(picked);
+      }
       if (action === 'chat-request') { openChatForFlow(id); closeRequestDetailModal(); }
       if (action === 'upload-contract-request') promptUploadContract(id);
       if (action === 'confirm-deploy') {
@@ -4819,7 +4879,10 @@
         const a = state.assignments.find((x) => x.id === id);
         if (!a) return;
         const flow = resolveRequestFlow(a.requestId, true);
-        if (flow) return openWorkerTracking(flow, a.jobTitle);
+        if (flow) {
+          state.workerPickMode = null;
+          return openRequestDetailModal(flow.id);
+        }
         Swal.fire(a.jobTitle, `Client: ${a.clientName}\nWorkers assigned: ${(a.workerIds || []).length}\nStatus: ${a.status}\nLocation: ${a.location}`, 'info');
       }
       if (action === 'update-assignment') {

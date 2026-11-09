@@ -4257,7 +4257,7 @@
             <td>${escapeHtml(worker.name)}</td>
             <td>${escapeHtml(displayContact(worker.contact))}</td>
             <td>${escapeHtml(worker.id || '—')}</td>
-            <td class="crew-skills" title="${escapeHtml(worker.skillsFull || worker.skills || '')}">${escapeHtml(worker.skills || '—')}</td>
+            <td class="crew-skills"><span title="${escapeHtml(worker.skillsFull || worker.skills || '')}">${escapeHtml(worker.skills || '—')}</span></td>
             <td>${placeCell(worker, flow, job)}</td>
             <td>${escapeHtml(formatDay(worker.fromDate))}</td>
             <td>${escapeHtml(formatDay(worker.dueDate))}</td>
