@@ -2065,6 +2065,8 @@
     } else {
       state.activeJobId = job?.id || null;
     }
+    const submitRow = document.querySelector('#chatInputWrap .chat-submit-row');
+    if (submitRow) submitRow.style.display = requestAlreadyWithAgency(flow, job, agency?.id) ? 'none' : '';
 
     if (header) {
       const showBack = !!(state.viewingMatchJobId && state.matches[state.viewingMatchJobId]?.length);
@@ -2192,6 +2194,12 @@
     save(storageKeys().chats, state.chats);
     renderActiveChat();
     renderConversationList();
+  }
+
+  function requestAlreadyWithAgency(flow, job, agencyId) {
+    if (flow?.flowStatus) return true;
+    if (job?.agencyId && String(job.agencyId) === String(agencyId || '')) return true;
+    return /accepted|approved|confirmed|sent|waiting|contract|agreement|deploy|active|progress|completed/i.test(String(job?.status || ''));
   }
 
   function submitRequestToAgency(agencyId) {
