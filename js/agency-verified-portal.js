@@ -541,7 +541,7 @@
       'approved-/-awaiting-agreement': 'st-accepted', 'approved-awaiting-agreement': 'st-accepted',
       'pending-contract': 'st-contract', 'contract-uploaded': 'st-contract', 'waiting-for-client-confirmation': 'st-sent',
       'revision-requested': 'st-declined', 'agreement-confirmed': 'st-accepted', 'deploy-workers': 'st-contract',
-      'workers-deployed': 'st-progress', 'job-in-progress': 'st-progress', 'in-progress': 'st-progress',
+      'workers-deployed': 'st-progress', 'job-in-progress': 'st-progress', 'in-progress': 'st-progress', active: 'st-progress',
       completed: 'st-completed', cancelled: 'st-cancelled',
       available: 'st-available', assigned: 'st-assigned', deployed: 'st-progress', unavailable: 'st-unavail', inactive: 'st-inactive',
       'pending-upload': 'st-pending', 'sent-to-client': 'st-sent', 'pending-client-review': 'st-review',
@@ -1490,7 +1490,7 @@
     if (!flowHasCrew(flow) && status !== F?.JOB_COMPLETED && (clientAgreed || status === F?.JOB_IN_PROGRESS || status === F?.WORKERS_DEPLOYED || status === F?.EXTENSION_PENDING)) {
       return `<span class="row-icons">${icon('confirm-deploy', 'fa-user-check', 'Deploy workers', 'btn-accept')}</span>`;
     }
-    if (status === F?.WORKERS_DEPLOYED || status === F?.JOB_IN_PROGRESS || status === F?.EXTENSION_PENDING || record.status === 'Workers Deployed' || record.status === 'Job In Progress') {
+    if (status === F?.WORKERS_DEPLOYED || status === F?.JOB_IN_PROGRESS || status === F?.EXTENSION_PENDING || record.status === 'Workers Deployed' || record.status === 'Job In Progress' || record.status === 'Active') {
       return `<span class="row-icons">${icon('open-progress', 'fa-eye', 'Open progress')}${icon('add-worker', 'fa-user-plus', 'Add worker', 'btn-accept')}</span>`;
     }
     return '';
@@ -1611,7 +1611,7 @@
     const isWorkersConfirmed = fs === F?.WORKERS_CONFIRMED;
     const isApproved = fs === F?.AGENCY_APPROVED || r.status === 'Accepted' || r.status === 'Approved / Awaiting Agreement';
     const isDeployed = fs === F?.WORKERS_DEPLOYED || r.status === 'Workers Deployed';
-    const isInProgress = fs === F?.JOB_IN_PROGRESS || r.status === 'Job In Progress' || r.status === 'In Progress';
+    const isInProgress = fs === F?.JOB_IN_PROGRESS || r.status === 'Job In Progress' || r.status === 'In Progress' || r.status === 'Active';
     const isCompleted = fs === F?.JOB_COMPLETED || r.status === 'Completed';
     const clientAgreed = !!flow?.contract?.eSign?.client?.name || fs === F?.AGREEMENT_CONFIRMED;
     const hasCrew = flowHasCrew(flow);
@@ -1635,7 +1635,7 @@
     if ((isApproved || isOfferConfirmed || isWorkersConfirmed || isDeployed || isInProgress) && !isCompleted) {
       actionHtml += btn('propose-workers', 'Propose Worker Count');
     }
-    if (isDeployed && hasContract && !isInProgress && !isCompleted) actionHtml += btn('mark-in-progress', 'Job Status Progress');
+    if (isDeployed && hasContract && !isInProgress && !isCompleted) actionHtml += btn('mark-in-progress', 'Active', 'btn-accept');
     if (isInProgress && !isCompleted && !isExtPending) actionHtml += btn('mark-completed', 'Mark Job Completed', 'btn-accept');
     if ((isDeployed || isInProgress) && !isExtPending) actionHtml += btn('request-extension', 'Request Extension');
     if (isExtPending) actionHtml += btn('confirm-extension', 'Confirm Extension', 'btn-accept') + btn('decline-extension', 'Decline Extension');
@@ -3406,7 +3406,7 @@
 
     const reqs = state.requests.filter((r) => inR(r.dateReceived || r.startDate, range));
     const prevReqs = prior ? state.requests.filter((r) => inR(r.dateReceived || r.startDate, prior)) : [];
-    const accepted = reqs.filter((r) => ['Accepted', 'In Progress', 'Completed', 'Agreement Confirmed', 'Workers Deployed', 'Job In Progress'].includes(r.status) || /progress|accepted|confirmed|deployed/i.test(r.status || '')).length;
+    const accepted = reqs.filter((r) => ['Accepted', 'In Progress', 'Active', 'Completed', 'Agreement Confirmed', 'Workers Deployed', 'Job In Progress'].includes(r.status) || /progress|accepted|confirmed|deployed/i.test(r.status || '')).length;
     const declined = reqs.filter((r) => /declin|reject|ended/i.test(r.status || '')).length;
     const completed = reqs.filter((r) => /completed/i.test(r.status || '')).length;
     const available = state.workers.filter((w) => w.status === 'Available').length;
@@ -4678,7 +4678,7 @@
             flowApi().updateJobStatus(flow, 'job_in_progress');
             syncRequestsFromFlow();
             renderAll();
-            successPopup('Updated', 'Job marked in progress.');
+            successPopup('Active', 'This job is now active.');
           } catch (err) {
             Swal.fire('Not yet', err.message || 'Upload the contract first.', 'warning');
           }
