@@ -1879,29 +1879,21 @@
     return { id: flow.jobId, agencyId: flow.agencyId, title: flow.jobTitle, agencyName: flow.agencyName };
   }
 
-  function crewPayButton(flow, job) {
+  function crewPayButton(flow, job, hasCrew) {
     if (!flow) return '';
-    const settlement = flow.settlement;
-    if (settlement?.paidAt || settlement?.receipt || ['awaiting_agency', 'confirmed', 'paid'].includes(settlement?.status)) return '';
-    const status = String(flow.flowStatus || '');
-    const deployed = ['workers_deployed', 'job_in_progress', 'extension_pending', 'job_completed', 'rated_archived', 'workers-deployed'].includes(status)
-      || ['deployed', 'in_progress', 'completed'].includes(String(flow.deployment?.status || ''))
-      || (Array.isArray(flow.deployment?.workerIds) && flow.deployment.workerIds.length > 0);
-    if (!deployed) return '';
-    const label = settlement?.ownerConfirmedAt ? 'Pay agency' : 'Payment needed';
-    return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${escapeHtml(job?.id || flow.jobId)}">${label}</button>`;
+    const tracks = Array.isArray(flow.deployment?.workerTracks) ? flow.deployment.workerTracks.length : 0;
+    const ids = Array.isArray(flow.deployment?.workerIds) ? flow.deployment.workerIds.length : 0;
+    const status = String(flow.flowStatus || '').toLowerCase();
+    const onAJob = hasCrew || tracks > 0 || ids > 0 || /deploy|progress|complete|active|agreement/.test(status);
+    if (!onAJob) return '';
+    return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${escapeHtml(job?.id || flow.jobId)}">Payment</button>`;
   }
 
   function settlementActionButton(job) {
     const Flow = flowApi();
     const flow = Flow && job?.agencyId ? Flow.getFlow(job.id, job.agencyId) : null;
     if (!flow || !['job_completed', 'rated_archived'].includes(flow.flowStatus)) return '';
-    const settlement = flow.settlement;
-    let label = 'Confirm completion';
-    if (settlement?.receipt) label = 'View receipt';
-    else if (settlement?.status === 'awaiting_agency' || settlement?.status === 'confirmed') label = 'Payment summary';
-    else if (settlement?.ownerConfirmedAt) label = 'Pay agency';
-    return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${job.id}">${label}</button>`;
+    return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${job.id}">Payment</button>`;
   }
 
   const SETTLE_METHODS = [
@@ -4510,7 +4502,7 @@
         agencyName: flow.agencyName,
       };
       const people = workersForFlow(flow);
-      const payButton = crewPayButton(flow, job);
+      const payButton = crewPayButton(flow, job, people.length > 0);
       const rows = people.length
         ? people.map((worker) => {
           const status = clientWorkStatus(flow, worker);
