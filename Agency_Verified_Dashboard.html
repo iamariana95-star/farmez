@@ -606,7 +606,7 @@
         .firebase-match-list li:last-child { border-bottom: none; }
         .firebase-match-list .score { font-weight: 700; color: #1f7b3e; white-space: nowrap; }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110f">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110k">
 </head>
 <body>
 
@@ -1163,6 +1163,16 @@
     </div>
 </div>
 
+<div id="scaleDetailsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="scaleDetailsTitle">
+    <div class="modal-content scale-sheet">
+        <button type="button" id="closeScaleDetailsBtn" class="sheet-close" aria-label="Close"><i class="fas fa-times"></i></button>
+        <p class="scale-kicker" id="scaleDetailsKicker">Details</p>
+        <h2 id="scaleDetailsTitle">Job scales</h2>
+        <p class="scale-lead" id="scaleDetailsLead"></p>
+        <div id="scaleDetailsBody" class="scale-detail-list"></div>
+    </div>
+</div>
+
 <div id="submitOfferModal" class="modal">
     <div class="modal-content" style="max-width:560px;">
         <div class="modal-header">
@@ -1265,7 +1275,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/agency-verified-portal.js?v=20261110j"></script>
+<script src="js/agency-verified-portal.js?v=20261110k"></script>
     <script src="js/agency-verified-dashboard.boot.js?v=20261030k"></script>
 </body>
 </html>

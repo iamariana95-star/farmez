@@ -1683,6 +1683,93 @@
     return workerMeetsSkillRequest(worker, record);
   }
 
+  function scaleLabelClass(label) {
+    const text = String(label || '').toLowerCase();
+    if (/none|not listed|not set|not enough|no minimum/.test(text)) return 'is-none';
+    if (text === 'low') return 'is-low';
+    return '';
+  }
+
+  function scaleOpenButton(action, attrs, title, summary, aside) {
+    return `<button type="button" class="scale-open" data-action="${action}" ${attrs}>
+      <span class="scale-open-copy"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(summary)}</small></span>
+      <em>${escapeHtml(aside)}</em>
+    </button>`;
+  }
+
+  function openScaleDetails(kicker, title, lead, cards) {
+    const modal = document.getElementById('scaleDetailsModal');
+    const kickerEl = document.getElementById('scaleDetailsKicker');
+    const titleEl = document.getElementById('scaleDetailsTitle');
+    const leadEl = document.getElementById('scaleDetailsLead');
+    const body = document.getElementById('scaleDetailsBody');
+    if (!modal || !body) return;
+    if (kickerEl) kickerEl.textContent = kicker;
+    if (titleEl) titleEl.textContent = title;
+    if (leadEl) leadEl.textContent = lead;
+    body.innerHTML = (cards || []).map((card) => `
+      <article class="scale-detail-card">
+        <div class="scale-detail-top">
+          <h3>${escapeHtml(card.name)}</h3>
+          <span class="scale-detail-label ${scaleLabelClass(card.label)}">${escapeHtml(card.label)}</span>
+        </div>
+        <p class="scale-detail-value">${escapeHtml(card.value)}</p>
+        ${card.note ? `<p class="scale-detail-note">${escapeHtml(card.note)}</p>` : ''}
+      </article>`).join('');
+    modal.style.display = 'flex';
+  }
+
+  function closeScaleDetails() {
+    const modal = document.getElementById('scaleDetailsModal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function jobScaleCards(record) {
+    const work = String(record?.workType || '').trim();
+    const skills = requestSkillNames(record);
+    const years = Number(record?.experienceYears) || 0;
+    const rate = Number(record?.hourlyRate);
+    const hasRate = Number.isFinite(rate) && rate > 0;
+    return [
+      {
+        name: 'Type of work',
+        label: work ? 'Task' : 'Not listed',
+        value: work || 'Not added yet',
+        note: 'The kind of farm work the client posted.',
+      },
+      {
+        name: 'Skills',
+        label: skills.length ? `${skills.length} listed` : 'Not listed',
+        value: skills.join(', ') || 'Not added yet',
+        note: 'A worker appears in this list when they can do these skills.',
+      },
+      {
+        name: 'Daily rate',
+        label: hasRate ? 'Per worker' : 'Not set',
+        value: hasRate ? formatPesoRate(rate) : 'Not set',
+        note: 'What the client offered for one worker for one day.',
+      },
+      {
+        name: 'Experience',
+        label: years ? 'Minimum' : 'No minimum',
+        value: years ? `${years} ${years === 1 ? 'year' : 'years'}` : 'Not set',
+        note: years
+          ? 'How many years the client wants the crew to have done this kind of work.'
+          : 'The client did not set a minimum number of years.',
+      },
+    ];
+  }
+
+  function openJobScaleDetails(record) {
+    if (!record) return;
+    openScaleDetails(
+      'Job scales',
+      record.jobTitle || 'This request',
+      'Each part of the request is listed on its own so you can read the work, skills, pay, and experience.',
+      jobScaleCards(record)
+    );
+  }
+
   function matchingWorkersHtml(record) {
     const matches = (state.workers || [])
       .filter((worker) => {
@@ -1690,10 +1777,15 @@
         return sameJob || workerMatchesRequest(worker, record);
       })
       .sort((a, b) => (Number(b.experience) || 0) - (Number(a.experience) || 0));
-    const pay = formatPesoRate(record.hourlyRate);
     const skills = requestSkillNames(record).join(', ') || record.workType || 'this job';
-    const years = Number(record.experienceYears) || 0;
-    const note = `<p class="match-crew-note">Type of work: ${escapeHtml(record.workType || '—')}. Skills: ${escapeHtml(skills)}. Daily rate: ${pay}. Experience wanted: ${years} ${years === 1 ? 'year' : 'years'}.</p>`;
+    const hint = requestSkillNames(record)[0] || record.workType || 'Work, skills, pay';
+    const note = scaleOpenButton(
+      'view-job-scales',
+      `data-id="${escapeHtml(record.flowId || record.id || '')}"`,
+      'Job scales',
+      `${hint} · ${formatPesoRate(record.hourlyRate)}`,
+      'View'
+    );
     const alreadyDeployed = flowHasCrew(flowApi()?.getFlowById(record.flowId || record.id) || record);
     const head = alreadyDeployed
       ? `<div class="match-crew-head"><button type="button" class="btn-outline-sm" disabled>Workers deployed</button></div>`
@@ -4488,6 +4580,14 @@
       const action = btn.dataset.action;
       const id = btn.dataset.id;
       const client = btn.dataset.client;
+      if (action === 'view-job-scales') {
+        const flow = resolveRequestFlow(id, true);
+        const record = flow
+          ? flowApi()?.flowToAgencyRequest(flow)
+          : state.requests.find((item) => item.id === id || item.flowId === id);
+        if (record) openJobScaleDetails(record);
+        return;
+      }
       if (action === 'confirm-posting' || action === 'submit-offer') openSubmitOffer(id);
       if (action === 'confirm-with-client') confirmOfferWithClient(id);
       if (action === 'open-confirmation') {
@@ -4777,6 +4877,15 @@
       renderClientRequests();
     });
 
+    document.getElementById('closeScaleDetailsBtn')?.addEventListener('click', closeScaleDetails);
+    document.getElementById('scaleDetailsModal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'scaleDetailsModal') closeScaleDetails();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const modal = document.getElementById('scaleDetailsModal');
+      if (modal && modal.style.display === 'flex') closeScaleDetails();
+    });
     document.getElementById('closeRequestDetailModal')?.addEventListener('click', closeRequestDetailModal);
     document.getElementById('closeSubmitOfferModal')?.addEventListener('click', () => {
       const modal = document.getElementById('submitOfferModal');

@@ -1273,6 +1273,131 @@
     return `<div class="crew-fit-meter"><div class="crew-fit-meter-label"><span>${label}</span><strong>${fit}%</strong></div><div class="crew-fit-meter-track"><span style="width:${fit}%"></span></div></div>`;
   }
 
+  function scaleFitWord(percent) {
+    if (percent >= 80) return 'Strong';
+    if (percent >= 50) return 'Partial';
+    if (percent > 0) return 'Low';
+    return 'None yet';
+  }
+
+  function weightMeta(weight) {
+    return `Counts for ${Math.round(Number(weight) * 100)}% of the overall match`;
+  }
+
+  function listedCrewSkills(agency) {
+    const names = [];
+    const add = (name) => {
+      const text = String(name || '').trim();
+      if (!text || names.some((item) => item.toLowerCase() === text.toLowerCase())) return;
+      names.push(text);
+    };
+    (agency?.jobTypes || []).forEach(add);
+    crewRecords(agency).forEach((worker) => (worker.skills || []).forEach(add));
+    return names;
+  }
+
+  function matchScaleCards(job, agency, breakdown) {
+    const skillPct = Math.round((Number(breakdown?.skill) || 0) * 100);
+    const asked = job ? jobSkillNames(job) : [];
+    const listed = listedCrewSkills(agency);
+    const matched = asked.filter((skill) => {
+      if (window.FarmEZLaborTypes?.skillsOverlap) return window.FarmEZLaborTypes.skillsOverlap(listed, [skill]);
+      return listed.some((item) => item.toLowerCase() === String(skill).toLowerCase());
+    });
+    const locationPct = Math.round((Number(breakdown?.location) || 0) * 100);
+    const jobPlace = String(job?.location || '').trim();
+    const area = String(agency?.serviceArea || '').trim();
+    const needed = Math.max(1, Number(job?.workersNeeded) || 1);
+    const crew = crewRecords(agency);
+    const qualified = job ? qualifiedCrew(job, agency).length : crew.length;
+    const posted = Number(job?.hourlyRate) || 0;
+    const crewRate = Number(crewDailyRate(job, agency)) || 0;
+    const wantedYears = Number(job?.experienceYears) || 0;
+    const ratings = ratingSummary(agency);
+    const pct = (key) => Math.max(0, Math.min(100, Math.round((Number(breakdown?.[key]) || 0) * 100)));
+    return [
+      {
+        name: 'Skills',
+        label: scaleFitWord(skillPct),
+        value: `${pct('skill')}%`,
+        meta: weightMeta(MATCH_WEIGHTS.skillMatch),
+        note: asked.length
+          ? `You asked for ${asked.join(', ')}. ${listed.length ? `This agency lists ${listed.slice(0, 8).join(', ')}.` : 'This agency has not listed skills yet.'} ${matched.length} of ${asked.length} requested skills line up.`
+          : 'This job has no skills listed, so the skills scale stays at zero.',
+      },
+      {
+        name: 'Location',
+        label: !jobPlace || !area ? 'Not enough info' : scaleFitWord(locationPct),
+        value: `${pct('location')}%`,
+        meta: weightMeta(MATCH_WEIGHTS.locationProximity),
+        note: jobPlace && area
+          ? `The job is in ${jobPlace}. This agency serves ${area}.`
+          : 'One side has not listed a place, so this scale stays in the middle.',
+      },
+      {
+        name: 'Worker capacity',
+        label: scaleFitWord(pct('capacity')),
+        value: `${pct('capacity')}%`,
+        meta: weightMeta(MATCH_WEIGHTS.workerCapacity),
+        note: crew.length
+          ? `You asked for ${needed} worker${needed === 1 ? '' : 's'}. ${qualified} available worker${qualified === 1 ? '' : 's'} can do this job.`
+          : `You asked for ${needed} worker${needed === 1 ? '' : 's'}. ${agency?.availableWorkers == null ? 'This agency has not shared how many workers are free.' : `This agency lists ${agency.availableWorkers} available workers.`}`,
+      },
+      {
+        name: 'Daily rate',
+        label: !posted || !crewRate ? 'Not enough info' : scaleFitWord(pct('rate')),
+        value: `${pct('rate')}%`,
+        meta: weightMeta(MATCH_WEIGHTS.rateMatch),
+        note: posted && crewRate
+          ? `You posted ${formatPeso(posted)}. This crew averages ${formatPeso(Math.round(crewRate))}.`
+          : 'A daily rate is missing on the job or the crew, so this scale stays in the middle.',
+      },
+      {
+        name: 'Experience',
+        label: scaleFitWord(pct('experience')),
+        value: `${pct('experience')}%`,
+        meta: weightMeta(MATCH_WEIGHTS.experience),
+        note: `${wantedYears ? `You asked for ${experienceLabel(wantedYears)}. ` : 'No minimum years were set. '}${teamExperienceLabel(job, agency)}.`,
+      },
+      {
+        name: 'Ratings',
+        label: scaleFitWord(pct('rating')),
+        value: `${pct('rating')}%`,
+        meta: weightMeta(MATCH_WEIGHTS.rating),
+        note: ratings.label === 'No ratings yet'
+          ? 'No client has rated this agency yet, so this scale stays at zero.'
+          : `Clients rated this agency ${ratings.label}.`,
+      },
+    ];
+  }
+
+  function openMatchScaleDetails(agencyId, jobId) {
+    const job = state.jobs.find((item) => item.id === (jobId || state.viewingMatchJobId || state.activeJobId)) || null;
+    const raw = (job && (state.matches[job.id] || []).find((item) => String(item.id) === String(agencyId))) || getAgency(agencyId);
+    const agency = normalizeAgencyCard(mergeCatalogAgency(raw || { id: agencyId }));
+    if (!agency) return;
+    const scored = job ? scoreAgencyMatch(job, agency) : null;
+    const breakdown = scored?.breakdown || agency.breakdown || {};
+    const score = toMatchPercent(scored?.score ?? agency.compatibility ?? agency.score ?? 0);
+    openScaleDetails(
+      'Match scales',
+      agency.name || 'Agency',
+      `${score}% overall. Each scale below is one part of that match.`,
+      matchScaleCards(job, agency, breakdown)
+    );
+  }
+
+  function matchScaleButton(agencyId, jobId, score) {
+    const jobAttr = jobId ? ` data-job-id="${escapeHtml(jobId)}"` : '';
+    return scaleOpenButton(
+      'view-match-scales',
+      `data-agency-id="${escapeHtml(agencyId)}"${jobAttr}`,
+      'Match scales',
+      'Skills, location, capacity, rate, experience, ratings',
+      `${score}%`
+    );
+  }
+
   function crewFitCardHtml(raw, job, opts) {
     const options = opts || {};
     const merged = mergeCatalogAgency(raw);
@@ -1315,14 +1440,7 @@
           <div class="crew-fit-score-inner"><strong>${score}%</strong><span>match</span></div>
         </div>
       </header>
-      <div class="crew-fit-meters">
-        ${fitBar('Skills', breakdown.skill)}
-        ${fitBar('Location', breakdown.location)}
-        ${fitBar('Capacity', breakdown.capacity)}
-        ${fitBar('Rate', breakdown.rate)}
-        ${fitBar('Experience', breakdown.experience)}
-        ${fitBar('Rating', breakdown.rating)}
-      </div>
+      ${matchScaleButton(agency.id, jobId, score)}
       ${chips.length ? `<div class="crew-fit-chips">${chips.map((chip) => `<span>${escapeHtml(chip)}</span>`).join('')}</div>` : ''}
       ${workersHtml}
       ${eachLine}
@@ -1579,11 +1697,104 @@
     return `${n} ${n === 1 ? 'year' : 'years'}`;
   }
 
+  function scaleLabelClass(label) {
+    const text = String(label || '').toLowerCase();
+    if (/none|not listed|not set|not enough|no minimum/.test(text)) return 'is-none';
+    if (text === 'low') return 'is-low';
+    return '';
+  }
+
+  function scaleOpenButton(action, attrs, title, summary, aside) {
+    return `<button type="button" class="scale-open" data-action="${action}" ${attrs}>
+      <span class="scale-open-copy"><strong>${escapeHtml(title)}</strong><small>${escapeHtml(summary)}</small></span>
+      <em>${escapeHtml(aside)}</em>
+    </button>`;
+  }
+
+  function openScaleDetails(kicker, title, lead, cards) {
+    const modal = document.getElementById('scaleDetailsModal');
+    const kickerEl = document.getElementById('scaleDetailsKicker');
+    const titleEl = document.getElementById('scaleDetailsTitle');
+    const leadEl = document.getElementById('scaleDetailsLead');
+    const body = document.getElementById('scaleDetailsBody');
+    if (!modal || !body) return;
+    if (kickerEl) kickerEl.textContent = kicker;
+    if (titleEl) titleEl.textContent = title;
+    if (leadEl) leadEl.textContent = lead;
+    body.innerHTML = (cards || []).map((card) => `
+      <article class="scale-detail-card">
+        <div class="scale-detail-top">
+          <h3>${escapeHtml(card.name)}</h3>
+          <span class="scale-detail-label ${scaleLabelClass(card.label)}">${escapeHtml(card.label)}</span>
+        </div>
+        <p class="scale-detail-value">${escapeHtml(card.value)}</p>
+        ${card.meta ? `<p class="scale-detail-meta">${escapeHtml(card.meta)}</p>` : ''}
+        ${card.note ? `<p class="scale-detail-note">${escapeHtml(card.note)}</p>` : ''}
+      </article>`).join('');
+    modal.style.display = 'flex';
+  }
+
+  function closeScaleDetails() {
+    const modal = document.getElementById('scaleDetailsModal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function jobScaleCards(job) {
+    const work = String(job?.workType || '').trim();
+    const skills = (job?.skills || []).map((skill) => String(skill || '').trim()).filter(Boolean);
+    const years = Number(job?.experienceYears) || 0;
+    const rate = Number(job?.hourlyRate);
+    const hasRate = Number.isFinite(rate) && rate > 0;
+    return [
+      {
+        name: 'Type of work',
+        label: work ? 'Task' : 'Not listed',
+        value: work || 'Not added yet',
+        note: 'The kind of farm work this posting is for.',
+      },
+      {
+        name: 'Skills',
+        label: skills.length ? `${skills.length} listed` : 'Not listed',
+        value: skills.join(', ') || 'Not added yet',
+        note: 'Agencies and workers are compared against these skills.',
+      },
+      {
+        name: 'Daily rate',
+        label: hasRate ? 'Per worker' : 'Not set',
+        value: hasRate ? formatPeso(rate) : 'Not set',
+        note: 'The amount offered for one worker for one day.',
+      },
+      {
+        name: 'Experience',
+        label: years ? 'Minimum' : 'No minimum',
+        value: years ? experienceLabel(years) : 'Not set',
+        note: years
+          ? 'How many years you want the crew to have done this kind of work.'
+          : 'This posting does not ask for a minimum number of years.',
+      },
+    ];
+  }
+
+  function openJobScaleDetails(job) {
+    if (!job) return;
+    openScaleDetails(
+      'Job scales',
+      job.title || 'This posting',
+      'Each part of the posting is listed on its own so you can read the work, skills, pay, and experience.',
+      jobScaleCards(job)
+    );
+  }
+
   function jobNeedLine(job) {
-    const skills = (job?.skills || []).join(', ') || '—';
-    return `<p style="font-size:13px;color:#355e45;margin:4px 0;">Type of work: ${escapeHtml(job?.workType || '—')}</p>
-      <p style="font-size:13px;color:#355e45;margin:4px 0;">Skills: ${escapeHtml(skills)}</p>
-      <p style="font-size:13px;color:#355e45;margin:4px 0;">Daily rate: ${escapeHtml(formatPeso(job?.hourlyRate))} · Years of experience: ${escapeHtml(experienceLabel(job?.experienceYears))}</p>`;
+    const skills = (job?.skills || []).map((skill) => String(skill || '').trim()).filter(Boolean);
+    const hint = skills[0] || job?.workType || 'Work, skills, pay';
+    return scaleOpenButton(
+      'view-job-scales',
+      `data-job-id="${escapeHtml(job?.id || '')}"`,
+      'Job scales',
+      `${hint} · ${formatPeso(job?.hourlyRate)}`,
+      'View'
+    );
   }
 
   function contractIcon(action, icon, label, attrs, extraClass) {
@@ -3146,14 +3357,7 @@
       return `<article class="confirm-card ${statusClassName}${locked ? ' is-locked' : ''}">
         <div class="confirm-pills"><span class="confirm-status ${statusClassName}">${status}</span><span class="confirm-match">${score}% match</span></div>
         <h3>${escapeHtml(agency.name)}</h3>
-        <div class="confirm-meters">
-          ${fitBar('Skills', breakdown.skill)}
-          ${fitBar('Location', breakdown.location)}
-          ${fitBar('Capacity', breakdown.capacity)}
-          ${fitBar('Daily rate', breakdown.rate)}
-          ${fitBar('Experience', breakdown.experience)}
-          ${fitBar('Ratings', breakdown.rating)}
-        </div>
+        ${matchScaleButton(agency.id, job.id, score)}
         <dl class="confirm-stats">
           <div><dt>Workers</dt><dd>${headcount == null ? '—' : headcount}</dd></div>
           <div><dt>Daily pay</dt><dd>${escapeHtml(plainRate(crewRateRange((job ? qualifiedCrew(job, agency) : crewRecords(agency)), agency)))}</dd></div>
@@ -3882,8 +4086,8 @@
     });
     return source.map((row) => {
       const worker = findAgencyWorker(flow.agencyId, row.workerId);
-      const ownSkills = Array.isArray(worker?.skills) ? worker.skills.map((skill) => String(skill).trim()).filter(Boolean) : [];
-      const skills = [...new Set([...ownSkills, ...postedSkills])];
+      const ownSkills = [...new Set((Array.isArray(worker?.skills) ? worker.skills : []).map((skill) => String(skill).trim()).filter(Boolean))];
+      const skills = ownSkills.length ? ownSkills : postedSkills.slice(0, 2);
       const chosen = latestAvailability(row.workerId, row.name || worker?.fullName, flow, row, worker);
       const agencyStatus = String(chosen.status || '').toLowerCase();
       const unavailable = agencyStatus === 'unavailable' || agencyStatus === 'inactive';
@@ -3900,7 +4104,8 @@
         id: row.workerId || worker?.id || '',
         name: row.name || worker?.fullName || row.workerId || 'Worker',
         contact: worker?.contact || worker?.phone || row.contact || row.phone || '',
-        skills: skills.join(', '),
+        skills: skills.slice(0, 2).join(', ') + (skills.length > 2 ? ` +${skills.length - 2}` : ''),
+        skillsFull: skills.join(', '),
         location: workerPlace(worker, flow, job),
         fromDate: worker?.deployment?.startDate || fromDate,
         dueDate: worker?.deployment?.endDate || dueDate,
@@ -4052,7 +4257,7 @@
             <td>${escapeHtml(worker.name)}</td>
             <td>${escapeHtml(displayContact(worker.contact))}</td>
             <td>${escapeHtml(worker.id || '—')}</td>
-            <td>${escapeHtml(worker.skills || '—')}</td>
+            <td class="crew-skills" title="${escapeHtml(worker.skillsFull || worker.skills || '')}">${escapeHtml(worker.skills || '—')}</td>
             <td>${placeCell(worker, flow, job)}</td>
             <td>${escapeHtml(formatDay(worker.fromDate))}</td>
             <td>${escapeHtml(formatDay(worker.dueDate))}</td>
@@ -4168,6 +4373,15 @@
     document.getElementById('closeCompareAgenciesBtn')?.addEventListener('click', closeCompareAgencies);
     document.getElementById('compareAgenciesModal')?.addEventListener('click', (e) => {
       if (e.target.id === 'compareAgenciesModal') closeCompareAgencies();
+    });
+    document.getElementById('closeScaleDetailsBtn')?.addEventListener('click', closeScaleDetails);
+    document.getElementById('scaleDetailsModal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'scaleDetailsModal') closeScaleDetails();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const modal = document.getElementById('scaleDetailsModal');
+      if (modal && modal.style.display === 'flex') closeScaleDetails();
     });
     document.getElementById('closeAgencyComparisonBtn')?.addEventListener('click', closeAgencyComparison);
     document.getElementById('agencyComparisonModal')?.addEventListener('click', (e) => {
@@ -4294,6 +4508,15 @@
       if (action === 'rate-agency') {
         const rateJob = state.jobs.find((j) => j.id === (jobId || state.activeJobId || state.viewingMatchJobId));
         openRateAgency(agencyId, btn.dataset.agencyName, rateJob);
+      }
+      if (action === 'view-job-scales') {
+        const scaleJob = state.jobs.find((item) => item.id === (jobId || state.viewingMatchJobId || state.activeJobId));
+        if (scaleJob) openJobScaleDetails(scaleJob);
+        return;
+      }
+      if (action === 'view-match-scales') {
+        openMatchScaleDetails(agencyId, jobId);
+        return;
       }
       if (action === 'view-comparison') openAgencyComparison(agencyId, jobId);
       if (action === 'chat-now') openChatWithAgency(agencyId, jobId || state.viewingMatchJobId, true);

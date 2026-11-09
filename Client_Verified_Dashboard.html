@@ -932,7 +932,7 @@
         .help-ticket-btn:hover { background: #145c2c; }
         @media (max-width: 1100px) { .agency-cards-grid, .analytics-grid { grid-template-columns: 1fr; } .messages-layout { grid-template-columns: 1fr; } .two-col-dashboard { grid-template-columns: 1fr; } .help-support-grid { grid-template-columns: 1fr; } }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261106o">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110k">
 </head>
 <body>
 
@@ -1434,6 +1434,16 @@
             <button type="button" id="closeCompareAgenciesBtn" class="sheet-close" aria-label="Close"><i class="fas fa-times"></i></button>
         </div>
         <div id="compareAgenciesBody" class="confirm-grid"></div>
+    </div>
+</div>
+
+<div id="scaleDetailsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="scaleDetailsTitle">
+    <div class="modal-content scale-sheet">
+        <button type="button" id="closeScaleDetailsBtn" class="sheet-close" aria-label="Close"><i class="fas fa-times"></i></button>
+        <p class="scale-kicker" id="scaleDetailsKicker">Details</p>
+        <h2 id="scaleDetailsTitle">Scales</h2>
+        <p class="scale-lead" id="scaleDetailsLead"></p>
+        <div id="scaleDetailsBody" class="scale-detail-list"></div>
     </div>
 </div>
 
