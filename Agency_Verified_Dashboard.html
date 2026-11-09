@@ -600,7 +600,7 @@
         .firebase-match-list li:last-child { border-bottom: none; }
         .firebase-match-list .score { font-weight: 700; color: #1f7b3e; white-space: nowrap; }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261106d">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110b">
 </head>
 <body>
 
@@ -914,11 +914,12 @@
         <div id="myConfirmationView" style="display:none;">
             <div id="confirmationListPane">
                 <div class="dashboard-header-row">
-                    <div class="welcome-area"><h1>My Confirmation</h1><p>Pending offers wait for the client. Confirmed offers can be reviewed and assigned.</p></div>
+                    <div class="welcome-area"><h1>My Confirmation</h1><p>All shows every client request here. Pending is still waiting. Confirm is the requests the client has already confirmed.</p></div>
                 </div>
                 <div class="status-filters" id="confirmationFilters" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+                    <button type="button" class="status-filter" data-confirmation="all">All</button>
                     <button type="button" class="status-filter active" data-confirmation="pending">Pending</button>
-                    <button type="button" class="status-filter" data-confirmation="confirmed">Confirmed</button>
+                    <button type="button" class="status-filter" data-confirmation="confirmed">Confirm</button>
                 </div>
                 <div class="chart-card" style="padding:0;overflow:hidden;">
                     <div class="jobs-table-wrap">
@@ -1081,7 +1082,7 @@
                         <article class="help-guide-tile">
                             <div class="help-guide-icon"><i class="fas fa-user-check"></i></div>
                             <h4>Worker assignment</h4>
-                            <p>After the client confirms the offer, confirm workers are available, assign them, then deploy. Preferred workers already booked on another job cannot be assigned until that job ends or you substitute someone else.</p>
+                            <p>Review the request, chat with the client, and release the contract. After both of you sign, it shows in Contract Vault. Then check the workers on the matching side and press Deploy.</p>
                         </article>
                         <article class="help-guide-tile">
                             <div class="help-guide-icon"><i class="fas fa-clock"></i></div>
@@ -1255,7 +1256,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/agency-verified-portal.js?v=20261110a"></script>
+<script src="js/agency-verified-portal.js?v=20261110b"></script>
     <script src="js/agency-verified-dashboard.boot.js?v=20261030k"></script>
 </body>
 </html>

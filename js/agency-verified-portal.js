@@ -1635,20 +1635,25 @@
     const skills = requestSkillNames(record).join(', ') || record.workType || 'this job';
     const years = Number(record.experienceYears) || 0;
     const note = `<p class="match-crew-note">Type of work: ${escapeHtml(record.workType || '—')}. Skills: ${escapeHtml(skills)}. Daily rate: ${pay}. Experience wanted: ${years} ${years === 1 ? 'year' : 'years'}.</p>`;
+    const head = `<div class="match-crew-head"><button type="button" class="btn-outline-sm" data-action="select-all-matches">All</button><button type="button" class="btn-outline-sm btn-accept" data-action="deploy-matched">Deploy</button></div>`;
     if (!matches.length) {
-      return `${note}<p class="match-worker-empty">No available worker matches this request yet. Add a worker with ${escapeHtml(skills)} to show them here.</p>`;
+      return `${head}${note}<p class="match-worker-empty">No available worker matches this request yet. Add a worker with ${escapeHtml(skills)} to show them here.</p>`;
     }
     const cards = matches.map((worker) => {
       const years = Number(worker.experience) || 0;
       const place = worker.location || [worker.city, worker.province].filter(Boolean).join(', ') || 'Location not added';
       const wanted = Number(worker.dailyRate) > 0 ? formatPesoRate(worker.dailyRate) : 'Daily rate not added';
-      return `<article class="match-worker">
-        <strong>${escapeHtml(worker.fullName || 'Worker')}</strong>
-        <span>${escapeHtml(workerSkillNames(worker).join(', ') || 'No skills listed')}</span>
-        <span>${escapeHtml(place)} · ${escapeHtml(wanted)}/day · ${years} ${years === 1 ? 'year' : 'years'}</span>
-      </article>`;
+      const busy = workerBusyHint(worker, record);
+      return `<label class="match-worker${busy ? ' is-busy' : ''}">
+        <input type="checkbox" class="match-worker-check" value="${escapeHtml(worker.id)}" ${busy ? 'disabled' : ''}>
+        <span class="match-worker-copy">
+          <strong>${escapeHtml(worker.fullName || 'Worker')}</strong>
+          <span>${escapeHtml(workerSkillNames(worker).join(', ') || 'No skills listed')}</span>
+          <span>${escapeHtml(place)} · ${escapeHtml(wanted)}/day · ${years} ${years === 1 ? 'year' : 'years'}${busy ? ` · ${escapeHtml(busy)}` : ''}</span>
+        </span>
+      </label>`;
     }).join('');
-    return `${note}${cards}`;
+    return `${head}${note}${cards}`;
   }
 
   function closeRequestDetailModal() {
@@ -2492,7 +2497,7 @@
     successPopup('Workers assigned', `${ids.length} worker(s) assigned to ${flow.jobTitle}.`);
   }
 
-  function confirmDeployWorkers() {
+  function confirmDeployWorkers(chosenIds) {
     if (state.workerPickMode === 'match') {
       confirmMatchWorkers();
       return;
@@ -2501,7 +2506,9 @@
     const flowId = state.activeDeployFlowId;
     const flow = resolveRequestFlow(flowId, true);
     if (!flow || !Flow) return;
-    const ids = [...document.querySelectorAll('.deploy-worker-check:checked')].map((c) => c.value);
+    const ids = Array.isArray(chosenIds) && chosenIds.length
+      ? chosenIds
+      : [...document.querySelectorAll('.deploy-worker-check:checked')].map((c) => c.value);
     if (!ids.length) return Swal.fire('Select workers', 'Choose at least one worker to assign.', 'warning');
 
     let resolvedEnd = flow.endDate || '';
@@ -2577,7 +2584,7 @@
     closeRequestDetailModal();
     syncRequestsFromFlow();
     renderAll();
-    successPopup('Deployed', `${ids.length} worker(s) deployed. Track them from Worker Management, then upload the agreement.`);
+    successPopup('Deployed', `${ids.length} worker(s) deployed. Track them from Worker Management.`);
     const N = notifyApi();
     const clientId = resolveClientRecipientId(flow);
     if (N) {
@@ -3876,8 +3883,11 @@
     const rows = state.requests.filter((r) => {
       const flow = Flow.getFlowById(r.flowId || r.id);
       if (!flow?.offer) return false;
-      if (state.confirmationFilter === 'pending') return flow.flowStatus === pending;
-      return confirmedStatuses.includes(flow.flowStatus);
+      const isPending = flow.flowStatus === pending;
+      const isConfirmed = confirmedStatuses.includes(flow.flowStatus);
+      if (state.confirmationFilter === 'pending') return isPending;
+      if (state.confirmationFilter === 'all') return isPending || isConfirmed;
+      return isConfirmed;
     });
     tbody.innerHTML = rows.length ? rows.map((r) => {
       const flow = Flow.getFlowById(r.flowId || r.id);
@@ -4071,6 +4081,25 @@
       return Swal.fire('Not ready', 'Deploy workers after the client agrees to the contract.', 'info');
     }
     openDeployModal(flow.id);
+  }
+
+  function deployFromMatchPane() {
+    const Flow = flowApi();
+    const flow = resolveRequestFlow(state.activeDetailFlowId, true);
+    if (!flow || !Flow) return Swal.fire('Select request', 'Open a client request first.', 'warning');
+    const deployed = flow.flowStatus === Flow.FLOW.WORKERS_DEPLOYED
+      || flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS
+      || flow.flowStatus === Flow.FLOW.JOB_COMPLETED;
+    if (deployed) return Swal.fire('Already deployed', 'Workers are already on this job.', 'info');
+    const clientAgreed = !!flow.contract?.eSign?.client?.name || flow.flowStatus === Flow.FLOW.AGREEMENT_CONFIRMED;
+    if (!clientAgreed) {
+      return Swal.fire('Not ready', 'Chat with the client and release the contract first. Deploy after they sign it. The signed agreement shows in Contract Vault.', 'info');
+    }
+    const ids = [...document.querySelectorAll('#requestMatchCrew .match-worker-check:checked')].map((box) => box.value);
+    if (!ids.length) return Swal.fire('Select workers', 'Check the workers to deploy, or press All.', 'warning');
+    state.activeDeployFlowId = flow.id;
+    state.workerPickMode = 'split';
+    confirmDeployWorkers(ids);
   }
 
   function renderAll() {
@@ -4300,6 +4329,16 @@
       }
       if (action === 'open-agency-match') {
         openAgencyMatchResultsModal(btn.dataset.requestId || null);
+      }
+      if (action === 'select-all-matches') {
+        const boxes = [...document.querySelectorAll('#requestMatchCrew .match-worker-check:not(:disabled)')];
+        const allOn = boxes.length > 0 && boxes.every((box) => box.checked);
+        boxes.forEach((box) => { box.checked = !allOn; });
+        return;
+      }
+      if (action === 'deploy-matched') {
+        deployFromMatchPane();
+        return;
       }
       if (action === 'edit-worker') openWorkerModal(id);
       if (action === 'set-worker-status') promptWorkerStatus(id);

@@ -341,6 +341,14 @@
     margin-top: 0;
 }
 
+.match-crew-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 0 12px;
+}
+
 .match-crew-note {
     margin: 0 0 12px;
     color: #5a7f6a;
@@ -349,13 +357,32 @@
 
 .match-worker {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 10px;
     padding: 10px 12px;
     margin-bottom: 8px;
     border: 1px solid #d7e6db;
     border-radius: 12px;
     background: #fff;
+    cursor: pointer;
+}
+
+.match-worker-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.match-worker input {
+    margin-top: 3px;
+    accent-color: #1f7b3e;
+}
+
+.match-worker.is-busy {
+    opacity: 0.6;
+    cursor: default;
 }
 
 .match-worker strong {
