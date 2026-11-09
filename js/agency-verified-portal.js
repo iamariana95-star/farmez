@@ -1613,7 +1613,13 @@
       <div><dt>Experience wanted</dt><dd>${Number(r.experienceYears) || 0} years</dd></div>
       <div><dt>Status</dt><dd><span class="status-badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span></dd></div>
       <div style="grid-column:1/-1;"><dt>Skills</dt><dd>${escapeHtml((r.skills || []).join(', ') || r.workType)}</dd></div>`;
-    if (notes) notes.innerHTML = r.notes ? `<strong>Client notes:</strong> ${escapeHtml(r.notes)}` : '';
+    if (notes) {
+      const pay = flow?.settlement;
+      const payLine = pay?.ownerConfirmedAt
+        ? `<p style="margin-top:8px;"><strong>Payment summary:</strong> ₱${Number(pay.total || 0).toLocaleString('en-PH')} · ${escapeHtml(pay.methodLabel || 'method not chosen')} · ${escapeHtml(pay.receipt?.id ? `Receipt ${pay.receipt.id}` : (pay.status === 'awaiting_agency' ? 'Waiting for you to confirm' : (pay.status === 'confirmed' ? 'Confirmed — generate the receipt' : (pay.status === 'paid' ? 'Paid' : 'Waiting for the farm owner to pay'))))}</p>`
+        : '';
+      notes.innerHTML = `${r.notes ? `<strong>Client notes:</strong> ${escapeHtml(r.notes)}` : ''}${payLine}`;
+    }
     const F = Flow?.FLOW;
     const fs = flow?.flowStatus || r.flowStatus || (Flow ? Flow.legacyAgencyStatusToFlow(r.status) : null);
     const onCrew = jobOnCrew(flow, r);
@@ -1659,6 +1665,10 @@
     if ((isDeployed || isInProgress) && !isExtPending) actionHtml += btn('request-extension', 'Request Extension');
     if (isExtPending) actionHtml += btn('confirm-extension', 'Confirm Extension', 'btn-accept') + btn('decline-extension', 'Decline Extension');
     if (isCompleted) actionHtml += btn('archive-request', 'Archive Record');
+    const payStatus = flow?.settlement?.status;
+    if (isCompleted && payStatus === 'awaiting_agency') actionHtml += btn('confirm-payment', 'Confirm payment', 'btn-accept');
+    if (isCompleted && flow?.settlement?.agencyConfirmedAt && !flow?.settlement?.receipt) actionHtml += btn('issue-receipt', 'Generate receipt', 'btn-accept');
+    if (isCompleted && flow?.settlement?.receipt) actionHtml += btn('view-receipt', 'Receipt');
     const canEnd = Flow?.canTerminateArrangement?.(flow);
     if (canEnd) actionHtml += btn('end-arrangement', 'End Arrangement');
 
@@ -3211,6 +3221,50 @@
           ${['Ended', 'Ended by Parties'].includes(c.status) ? '' : contractIcon('end-arrangement', 'fa-ban', 'End arrangement', `data-id="${escapeHtml(c.flowId || c.id)}"`)}
         </td>
       </tr>`).join('') || `<tr><td colspan="7" class="empty-cell">No ${state.contractScope === 'inactive' ? 'inactive' : 'active'} client agreements.</td></tr>`;
+    renderPaymentHistory();
+  }
+
+  function paymentStatusLabel(status) {
+    if (status === 'paid') return 'Receipt issued';
+    if (status === 'confirmed') return 'Payment confirmed';
+    if (status === 'awaiting_agency') return 'Awaiting confirmation';
+    if (status === 'summary') return 'Awaiting payment';
+    return 'Awaiting farm owner';
+  }
+
+  function renderPaymentHistory() {
+    const body = document.querySelector('#paymentHistoryTable tbody');
+    if (!body) return;
+    const Flow = flowApi();
+    const flows = Flow ? Flow.getFlowsForAgency(getAgencyDisplayName(), getAgencyId()).filter((flow) => flow.settlement?.ownerConfirmedAt) : [];
+    body.innerHTML = flows.length
+      ? flows.map((flow) => {
+        const settlement = flow.settlement;
+        return `<tr>
+          <td>${formatDateTime(settlement.paidAt || settlement.ownerConfirmedAt)}</td>
+          <td>${escapeHtml(flow.jobTitle || 'Job')}</td>
+          <td>${escapeHtml(flow.clientName || 'Client')}</td>
+          <td>₱${Number(settlement.total || 0).toLocaleString('en-PH')}</td>
+          <td>${escapeHtml(settlement.methodLabel || '—')}</td>
+          <td>${escapeHtml(paymentStatusLabel(settlement.status))}</td>
+          <td>${escapeHtml(settlement.receipt?.id || '—')}</td>
+        </tr>`;
+      }).join('')
+      : '<tr><td colspan="7" class="empty-cell">No payment transactions yet.</td></tr>';
+  }
+
+  function receiptHtml(flow) {
+    const settlement = flow?.settlement || {};
+    const receipt = settlement.receipt || {};
+    return `<div style="text-align:left;font-size:14px;line-height:1.7;">
+      <p style="margin:0 0 8px;"><strong>${escapeHtml(receipt.id || 'Receipt')}</strong></p>
+      <p style="margin:0;">${escapeHtml(flow.jobTitle || 'Job')}</p>
+      <p style="margin:0;">${escapeHtml(flow.clientName || 'Farm owner')} paid ${escapeHtml(flow.agencyName || 'the agency')}</p>
+      <p style="margin:8px 0 0;">Wages ${escapeHtml(`₱${Number(settlement.wages || 0).toLocaleString('en-PH')}`)}</p>
+      <p style="margin:0;">Fee ${escapeHtml(`₱${Number(settlement.fee || 0).toLocaleString('en-PH')}`)}</p>
+      <p style="margin:0;">Total <strong>${escapeHtml(`₱${Number(settlement.total || 0).toLocaleString('en-PH')}`)}</strong></p>
+      <p style="margin:8px 0 0;">Method ${escapeHtml(settlement.methodLabel || '—')}</p>
+    </div>`;
   }
 
   function askDeleteMessage(flowId) {
@@ -4709,8 +4763,44 @@
           syncRequestsFromFlow();
           renderAll();
           if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
-          successPopup('Completed', 'This job is completed. The crew returns to Available, except workers you marked Unavailable.');
+          successPopup('Completed', 'This job is completed. The farm owner can confirm it and pay from the contract.');
         }
+        return;
+      }
+      if (action === 'confirm-payment') {
+        const flow = resolveRequestFlow(id, true);
+        const Flow = flowApi();
+        if (!flow || !Flow?.confirmAgencyPayment) return;
+        try {
+          Flow.confirmAgencyPayment(flow);
+          syncRequestsFromFlow();
+          renderAll();
+          if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
+          successPopup('Payment confirmed', 'Generate the receipt to save it on this transaction.');
+        } catch (err) {
+          Swal.fire('Not yet', err.message || 'The farm owner has not paid yet.', 'info');
+        }
+        return;
+      }
+      if (action === 'issue-receipt') {
+        const flow = resolveRequestFlow(id, true);
+        const Flow = flowApi();
+        if (!flow || !Flow?.issueReceipt) return;
+        try {
+          Flow.issueReceipt(flow);
+          syncRequestsFromFlow();
+          renderAll();
+          if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
+          Swal.fire({ title: 'Receipt issued', html: receiptHtml(flow), confirmButtonColor: '#1f7b3e' });
+        } catch (err) {
+          Swal.fire('Not yet', err.message || 'Confirm the payment first.', 'info');
+        }
+        return;
+      }
+      if (action === 'view-receipt') {
+        const flow = resolveRequestFlow(id, true);
+        if (!flow?.settlement?.receipt) return;
+        Swal.fire({ title: 'Receipt', html: receiptHtml(flow), confirmButtonColor: '#1f7b3e' });
         return;
       }
       if (action === 'save-job-dates') {

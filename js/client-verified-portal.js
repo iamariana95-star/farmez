@@ -1590,7 +1590,8 @@
       ${actions.includes('Request Extension') ? `<button type="button" class="btn-outline-sm" data-action="request-extension" data-job-id="${j.id}">Request Extension</button>` : ''}
       ${actions.includes('Confirm Extension') ? `<button type="button" class="btn-primary-sm" data-action="confirm-extension" data-job-id="${j.id}">Confirm Extension</button>` : ''}
       ${actions.includes('Decline Extension') ? `<button type="button" class="btn-outline-sm" data-action="decline-extension" data-job-id="${j.id}">Decline Extension</button>` : ''}
-      ${canRate && !priorRating ? `<button type="button" class="btn-outline-sm" data-action="rate-agency" data-agency-id="${escapeHtml(j.agencyId)}" data-agency-name="${escapeHtml(j.agencyName || '')}" data-job-id="${escapeHtml(j.id)}">Rate agency</button>` : ''}`;
+      ${canRate && !priorRating ? `<button type="button" class="btn-outline-sm" data-action="rate-agency" data-agency-id="${escapeHtml(j.agencyId)}" data-agency-name="${escapeHtml(j.agencyName || '')}" data-job-id="${escapeHtml(j.id)}">Rate agency</button>` : ''}
+      ${settlementActionButton(j)}`;
   }
 
   function renderRequestsView() {
@@ -1836,7 +1837,111 @@
       </tr>`;
       }).join('')
       : '<tr><td colspan="6" class="empty-cell">No contracts yet. After you confirm the agency, they release the agreement here.</td></tr>';
+    renderClientPaymentHistory();
     renderDashboardContractsPreview();
+  }
+
+  function settlementStatusLabel(status) {
+    if (status === 'paid') return 'Receipt issued';
+    if (status === 'confirmed') return 'Payment confirmed';
+    if (status === 'awaiting_agency') return 'Waiting for agency';
+    if (status === 'summary') return 'Awaiting payment';
+    return 'Awaiting confirmation';
+  }
+
+  function renderClientPaymentHistory() {
+    const body = document.getElementById('clientPaymentHistoryBody');
+    if (!body) return;
+    const Flow = flowApi();
+    const client = getClientInfo();
+    const flows = Flow ? Flow.getFlowsForClient(client.id, client.name).filter((flow) => flow.settlement?.ownerConfirmedAt) : [];
+    body.innerHTML = flows.length
+      ? flows.map((flow) => {
+        const settlement = flow.settlement;
+        return `<tr>
+          <td>${escapeHtml(formatDate(settlement.paidAt || settlement.ownerConfirmedAt) || '—')}</td>
+          <td>${escapeHtml(flow.jobTitle || 'Job')}</td>
+          <td>${escapeHtml(flow.agencyName || '—')}</td>
+          <td>${payPeso(settlement.total)}</td>
+          <td>${escapeHtml(settlement.methodLabel || '—')}</td>
+          <td>${escapeHtml(settlementStatusLabel(settlement.status))}</td>
+          <td>${escapeHtml(settlement.receipt?.id || '—')}</td>
+        </tr>`;
+      }).join('')
+      : '<tr><td colspan="7" class="empty-cell">No payments yet. Confirm a completed job to generate the summary.</td></tr>';
+  }
+
+  function settlementActionButton(job) {
+    const Flow = flowApi();
+    const flow = Flow && job?.agencyId ? Flow.getFlow(job.id, job.agencyId) : null;
+    if (!flow || !['job_completed', 'rated_archived'].includes(flow.flowStatus)) return '';
+    const settlement = flow.settlement;
+    let label = 'Confirm completion';
+    if (settlement?.receipt) label = 'View receipt';
+    else if (settlement?.status === 'awaiting_agency' || settlement?.status === 'confirmed') label = 'Payment summary';
+    else if (settlement?.ownerConfirmedAt) label = 'Pay agency';
+    return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${job.id}">${label}</button>`;
+  }
+
+  function openSettlement(job) {
+    const Flow = flowApi();
+    const flow = Flow && job?.agencyId ? Flow.getFlow(job.id, job.agencyId) : null;
+    if (!Flow || !flow) return Swal.fire('No job', 'This job is not with an agency yet.', 'info');
+    try {
+      Flow.confirmOwnerCompletion(flow);
+    } catch (err) {
+      return Swal.fire('Not completed', err.message || 'The agency marks the job completed first.', 'info');
+    }
+    syncJobsFromFlow();
+    persistAll();
+    renderAll();
+    const settlement = flow.settlement || {};
+    const canPay = settlement.status === 'summary' && !settlement.paidAt;
+    const methods = Flow.PAY_METHOD_LABELS || {};
+    const methodChoices = Object.keys(methods).map((id) => `<option value="${id}">${escapeHtml(methods[id])}</option>`).join('');
+    const lines = `
+      <div style="text-align:left;font-size:14px;line-height:1.7;">
+        <p style="margin:0 0 8px;"><strong>${escapeHtml(flow.jobTitle || job.title || 'Job')}</strong> · ${escapeHtml(flow.agencyName || job.agencyName || 'Agency')}</p>
+        <p style="margin:0;">${settlement.workers} workers × ${payPeso(settlement.daily)} × ${settlement.days} ${settlement.days === 1 ? 'day' : 'days'}</p>
+        <p style="margin:0;">Worker wages <strong>${payPeso(settlement.wages)}</strong></p>
+        <p style="margin:0;">FarmEZ fee <strong>${payPeso(settlement.fee)}</strong></p>
+        <p style="margin:8px 0 0;">Amount due <strong>${payPeso(settlement.total)}</strong></p>
+        <p style="margin:8px 0 0;">Payment method <strong>${escapeHtml(settlement.methodLabel || 'Choose below')}</strong></p>
+        ${settlement.receipt ? `<p style="margin:8px 0 0;">Receipt <strong>${escapeHtml(settlement.receipt.id)}</strong></p>` : ''}
+        ${settlement.status === 'awaiting_agency' ? '<p style="margin:8px 0 0;">Payment sent. The agency confirms it, then issues the receipt.</p>' : ''}
+        ${canPay && !settlement.method ? `<label style="display:block;margin-top:12px;">Agreed payment method<select id="settleMethod" class="swal2-input" style="margin:6px 0 0;">${methodChoices}</select></label>` : ''}
+      </div>`;
+    Swal.fire({
+      title: settlement.receipt ? 'Receipt' : 'Payment summary',
+      html: lines,
+      showCancelButton: canPay,
+      confirmButtonText: canPay ? `Pay ${payPeso(settlement.total)}` : 'Close',
+      cancelButtonText: 'Later',
+      confirmButtonColor: '#1f7b3e',
+      preConfirm: () => {
+        if (!canPay) return true;
+        const method = settlement.method || document.getElementById('settleMethod')?.value;
+        if (!method) {
+          Swal.showValidationMessage('Choose the payment method.');
+          return false;
+        }
+        return { method };
+      },
+    }).then((result) => {
+      if (!canPay || !result.isConfirmed || !result.value?.method) return;
+      const method = result.value.method;
+      try {
+        Flow.recordOwnerPayment(flow, { method, methodLabel: methods[method] || method });
+      } catch (err) {
+        Swal.fire('Could not pay', err.message || 'Try again.', 'error');
+        return;
+      }
+      syncJobsFromFlow();
+      persistAll();
+      renderAll();
+      addActivity(`Paid the agency for "${job.title}"`, 'fa-receipt');
+      Swal.fire('Payment sent', `${methods[method] || 'This method'} is recorded. The agency confirms the payment and generates the receipt.`, 'success');
+    });
   }
 
   function renderDashboardContractsPreview() {
@@ -2668,7 +2773,7 @@
       return;
     }
     if (action === 'Confirm Completion') {
-      openRateAgency(job.agencyId, job.agencyName, job);
+      openSettlement(job);
       return;
     }
     if (action === 'Report Issue') {
@@ -4569,6 +4674,11 @@
         closeAgencyComparison();
         closeCompareAgencies();
         submitRequestToAgency(agencyId);
+      }
+      if (action === 'confirm-completion' && jobId) {
+        const settleJob = state.jobs.find((j) => j.id === jobId);
+        if (settleJob) openSettlement(settleJob);
+        return;
       }
       if (action === 'confirm-offer' && jobId) {
         const offerJob = state.jobs.find((j) => j.id === jobId);

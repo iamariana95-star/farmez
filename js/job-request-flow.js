@@ -1430,6 +1430,129 @@
     return upsertFlow(record);
   }
 
+  const SERVICE_FEE_RATE = 0.10;
+  const PAY_METHOD_LABELS = {
+    gcash: 'GCash',
+    maya: 'Maya',
+    bdo: 'BDO',
+    bpi: 'BPI',
+    pnb: 'PNB',
+    metrobank: 'Metrobank',
+  };
+
+  function settlementDayCount(record) {
+    const start = new Date(record?.deployment?.startDate || record?.startDate || record?.dateNeeded || '');
+    const end = new Date(record?.deployment?.endDate || record?.endDate || '');
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 1;
+    return Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1);
+  }
+
+  function settlementQuote(record) {
+    const offer = record?.offer || {};
+    const crew = Array.isArray(record?.deployment?.workerIds)
+      ? record.deployment.workerIds.filter((id) => id != null && id !== '').length
+      : 0;
+    const workers = Math.max(1, crew || Number(offer.availableWorkers) || Number(record?.workersNeeded) || 1);
+    const daily = Number(offer.workerDailySalary) || Number(record?.hourlyRate) || Number(record?.dailyRate) || DAILY_RATE_DEFAULT;
+    const days = settlementDayCount(record);
+    const wages = Math.round(workers * daily * days);
+    const agreed = record?.clientPayment || {};
+    const feeRate = Number.isFinite(Number(agreed.feeRate)) ? Number(agreed.feeRate) : SERVICE_FEE_RATE;
+    const fee = Math.round(wages * feeRate);
+    const method = String(agreed.method || record?.settlement?.method || '');
+    return {
+      workers,
+      daily,
+      days,
+      wages,
+      fee,
+      feeRate,
+      total: wages + fee,
+      method,
+      methodLabel: agreed.methodLabel || record?.settlement?.methodLabel || PAY_METHOD_LABELS[method] || '',
+      payerName: agreed.payerName || record?.settlement?.payerName || '',
+      referenceMask: agreed.referenceMask || record?.settlement?.referenceMask || '',
+    };
+  }
+
+  function settlementNote(record, note) {
+    const settlement = record.settlement;
+    if (!settlement) return;
+    if (!Array.isArray(settlement.history)) settlement.history = [];
+    settlement.history.push({ at: new Date().toISOString(), note });
+  }
+
+  function confirmOwnerCompletion(record) {
+    if (!record) throw new Error('This job could not be found.');
+    const done = record.flowStatus === FLOW.JOB_COMPLETED || record.flowStatus === FLOW.RATED_ARCHIVED;
+    if (!done) throw new Error('The agency marks the job completed before you confirm it.');
+    const prior = record.settlement || {};
+    const already = !!prior.ownerConfirmedAt;
+    const locked = !!(prior.paidAt || prior.receipt);
+    record.settlement = {
+      ...prior,
+      ...(locked ? {} : settlementQuote(record)),
+      history: prior.history || [],
+      receipt: prior.receipt || null,
+      paidAt: prior.paidAt || '',
+      agencyConfirmedAt: prior.agencyConfirmedAt || '',
+      status: prior.status && prior.status !== 'awaiting_owner' ? prior.status : 'summary',
+      ownerConfirmedAt: prior.ownerConfirmedAt || new Date().toISOString(),
+    };
+    if (!already) settlementNote(record, 'Farm owner confirmed completion. Payment summary generated from the contract.');
+    return upsertFlow(record);
+  }
+
+  function recordOwnerPayment(record, payload) {
+    const settlement = record?.settlement;
+    if (!settlement?.ownerConfirmedAt) throw new Error('Confirm completion before paying.');
+    if (settlement.paidAt || settlement.status === 'paid' || settlement.status === 'confirmed' || settlement.status === 'awaiting_agency') {
+      throw new Error('This payment was already sent.');
+    }
+    const method = String(payload?.method || settlement.method || '');
+    if (!method) throw new Error('Choose the agreed payment method.');
+    settlement.method = method;
+    settlement.methodLabel = payload?.methodLabel || PAY_METHOD_LABELS[method] || settlement.methodLabel || method;
+    if (payload?.payerName) settlement.payerName = payload.payerName;
+    if (payload?.referenceMask) settlement.referenceMask = payload.referenceMask;
+    settlement.paidAt = new Date().toISOString();
+    settlement.status = 'awaiting_agency';
+    settlementNote(record, `Farm owner paid with ${settlement.methodLabel}. Waiting for the agency to confirm.`);
+    return upsertFlow(record);
+  }
+
+  function confirmAgencyPayment(record) {
+    const settlement = record?.settlement;
+    if (!settlement || settlement.status !== 'awaiting_agency') throw new Error('The farm owner has not paid yet.');
+    settlement.agencyConfirmedAt = new Date().toISOString();
+    settlement.status = 'confirmed';
+    settlementNote(record, 'Agency confirmed the payment.');
+    return upsertFlow(record);
+  }
+
+  function issueReceipt(record) {
+    const settlement = record?.settlement;
+    if (!settlement?.agencyConfirmedAt) throw new Error('Confirm the payment before issuing a receipt.');
+    if (!settlement.receipt) {
+      const stamp = new Date();
+      const tail = String(record.id || record.jobId || 'JOB').replace(/[^a-z0-9]/gi, '').slice(-6).toUpperCase() || 'JOB';
+      settlement.receipt = {
+        id: `FEZ-${stamp.getFullYear()}${String(stamp.getMonth() + 1).padStart(2, '0')}${String(stamp.getDate()).padStart(2, '0')}-${tail}`,
+        issuedAt: stamp.toISOString(),
+        total: settlement.total,
+        wages: settlement.wages,
+        fee: settlement.fee,
+        methodLabel: settlement.methodLabel,
+        jobTitle: record.jobTitle || '',
+        clientName: record.clientName || '',
+        agencyName: record.agencyName || '',
+      };
+      settlementNote(record, `Receipt ${settlement.receipt.id} issued.`);
+    }
+    settlement.status = 'paid';
+    return upsertFlow(record);
+  }
+
   function rateAgency(record, rating, comment) {
     record.rating = { score: rating, comment: comment || '', ratedAt: new Date().toISOString() };
     setFlowStatus(record, FLOW.RATED_ARCHIVED);
@@ -1524,6 +1647,12 @@
     declineExtension,
     deployWorkers,
     updateJobStatus,
+    settlementQuote,
+    confirmOwnerCompletion,
+    recordOwnerPayment,
+    confirmAgencyPayment,
+    issueReceipt,
+    PAY_METHOD_LABELS,
     rateAgency,
     cancelClientRequest,
     matchesAgencyFilter,
