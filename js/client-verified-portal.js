@@ -126,9 +126,6 @@
     if (!Flow) return;
     const client = getClientInfo();
     const flows = Flow.getFlowsForClient(client.id, client.name);
-    // #region agent log
-    fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'E',location:'client-verified-portal.js:syncJobsFromFlow',message:'client flows seen',data:{clientId:String(client.id||''),count:flows.length,deployed:flows.filter((flow)=>['workers_deployed','job_in_progress','extension_pending'].includes(String(flow.flowStatus||''))).map((flow)=>({id:flow.id,flowStatus:flow.flowStatus,depStatus:flow.deployment?.status||'',workers:flow.deployment?.workersAssigned||0}))},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     flows.forEach((flow) => {
       if (!flow.jobId) return;
       let job = state.jobs.find((j) => j.id === flow.jobId);

@@ -786,9 +786,6 @@
       });
       const extras = local.filter((worker) => !remoteIds.has(String(worker.id)) && !SAMPLE_WORKER_IDS.has(String(worker.id)));
       state.workers = merged.concat(extras);
-      // #region agent log
-      fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'C',location:'agency-verified-portal.js:hydrate',message:'remote roster merged',data:{remote:remoteWorkers.length,local:local.length,merged:state.workers.length,deployed:state.workers.filter((w)=>w.status==='Deployed').length,withDeployment:state.workers.filter((w)=>w.deployment&&w.deployment.flowId).length},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
     }
     state.rosterReady = true;
     renderAll();
@@ -983,9 +980,6 @@
     if (!Flow?.getFlowsForAgency) return;
     const closed = new Set(['rated_archived', 'rejected', 'terminated_by_parties']);
     const agencyFlows = Flow.getFlowsForAgency(getAgencyDisplayName(), getAgencyId());
-    // #region agent log
-    fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'B',location:'agency-verified-portal.js:syncRoster',message:'agency jobs checked for deployed crew',data:{jobs:agencyFlows.map((flow)=>({id:flow.id,flowStatus:flow.flowStatus||'',depStatus:flow.deployment?.status||'',workerIds:(flow.deployment?.workerIds||[]).length,tracks:(flow.deployment?.workerTracks||[]).length,active:flowCrewIsActive(flow)}))},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     agencyFlows.forEach((flow) => {
       if (!flow || closed.has(String(flow.flowStatus || ''))) return;
       const dep = flow.deployment || {};
@@ -1006,9 +1000,6 @@
       });
       people.forEach((row) => {
         const worker = findRosterWorker(row.workerId, row.name);
-        // #region agent log
-        if (!worker) fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'B',location:'agency-verified-portal.js:syncRoster',message:'deployed crew id did not match a worker',data:{flowId:flow.id,flowStatus:flow.flowStatus,depStatus:dep.status,workerId:String(row.workerId||''),rosterIds:(state.workers||[]).slice(0,12).map((w)=>String(w.id))},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
         if (!worker || worker.status === 'Inactive') return;
         if (worker.deployment?.flowId && String(worker.deployment.flowId) !== String(flow.id) && (worker.status === 'Deployed' || worker.status === 'Unavailable')) return;
         const previous = worker.deployment || {};
@@ -1157,9 +1148,6 @@
       const ended = !flow || ['job_completed', 'rated_archived', 'terminated_by_parties', 'rejected'].includes(flowStatus)
         || ['completed', 'released'].includes(String(flow?.deployment?.status || ''));
       if (ended) {
-        // #region agent log
-        fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'A',location:'agency-verified-portal.js:release',message:'cleared worker because job looked ended',data:{workerId:String(worker.id),priorStatus:worker.status,flowFound:!!flow,flowStatus,depStatus:String(flow?.deployment?.status||'')},timestamp:Date.now()})}).catch(()=>{});
-        // #endregion
         if (worker.status !== 'Inactive') worker.status = worker.status === 'Unavailable' ? 'Unavailable' : 'Available';
         if (worker.status === 'Unavailable') worker.statusBeforeLeave = 'Available';
         worker.deployment = null;
@@ -1167,9 +1155,6 @@
         return;
       }
       if (flowIsDeployed(flow)) return;
-      // #region agent log
-      fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'A',location:'agency-verified-portal.js:release-not-deployed',message:'cleared worker because flow was not deployed',data:{workerId:String(worker.id),priorStatus:worker.status,flowStatus,depStatus:String(flow?.deployment?.status||''),active:typeof flowCrewIsActive==='function'?flowCrewIsActive(flow):null},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       if (worker.status === 'Deployed' || worker.status === 'Assigned') worker.status = 'Available';
       else if (worker.statusBeforeLeave === 'Deployed' || worker.statusBeforeLeave === 'Assigned') worker.statusBeforeLeave = 'Available';
       worker.deployment = null;
@@ -2786,9 +2771,6 @@
     }
 
     persistAll();
-    // #region agent log
-    fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'A',location:'agency-verified-portal.js:confirmDeploy',message:'deploy finished',data:{flowId:flow.id,flowStatus:flow.flowStatus,depStatus:flow.deployment?.status||'',workerIds:(flow.deployment?.workerIds||[]).map(String),matched:ids.map((id)=>{const w=findWorkerById(id);return {id:String(id),found:!!w,status:w?.status||'',flowId:w?.deployment?.flowId||''};})},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     closeDeployModal();
     syncRequestsFromFlow();
     renderAll();
@@ -2940,9 +2922,6 @@
     if (rangeFrom || rangeTo) {
       rows = rows.filter((worker) => workerMatchesWorkDates(worker, rangeFrom, rangeTo));
     }
-    // #region agent log
-    fetch('http://127.0.0.1:7583/ingest/64b6fd94-3bd4-4c09-b214-6fc0e3cc9ea9',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'4a0c79'},body:JSON.stringify({sessionId:'4a0c79',hypothesisId:'D',location:'agency-verified-portal.js:renderWorkerPool',message:'worker list after deploy sync',data:{filter:state.workerStatusFilter,rangeFrom,rangeTo,total:(state.workers||[]).length,shown:rows.length,counts:(state.workers||[]).reduce((acc,w)=>{const k=w.status||'';acc[k]=(acc[k]||0)+1;return acc;},{}),sample:(state.workers||[]).slice(0,8).map((w)=>({id:String(w.id),status:w.status,flowId:w.deployment?.flowId||'',onJob:workerIsOnDeployedJob(w)}))},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     const emptyMsg = !state.workers.length
       ? 'No workers yet.'
       : 'No workers match this filter.';
