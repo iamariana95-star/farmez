@@ -1936,6 +1936,8 @@
     document.getElementById('settleStep1').hidden = step !== 1;
     document.getElementById('settleStep2').hidden = step !== 2;
     document.getElementById('settleStep3').hidden = step !== 3;
+    const invoiceStep = document.getElementById('settleStep4');
+    if (invoiceStep) invoiceStep.hidden = step !== 4;
     ['settleSteps1', 'settleSteps2', 'settleSteps3'].forEach((id) => {
       const node = document.getElementById(id);
       if (node) node.innerHTML = settleStepsHtml(step);
@@ -1968,14 +1970,33 @@
     if (sent) sent.textContent = `We've notified ${settleDraft.agency}. Your receipt is saved.`;
     const receipt = document.getElementById('settleReceipt');
     if (receipt && step === 3) {
-      const saved = settlement.receipt;
       receipt.innerHTML = `
-        ${saved?.id && settleDraft.showReceiptId ? `<div class="settle-row"><span>Receipt</span><b>${escapeHtml(saved.id)}</b></div>` : ''}
         <div class="settle-row"><span>Job</span><b>${escapeHtml(settleDraft.title)}</b></div>
         <div class="settle-row"><span>Paid to</span><b>${escapeHtml(settleDraft.agency)}</b></div>
         <div class="settle-row"><span>Method</span><b>${escapeHtml(method.name)}</b></div>
         <div class="settle-due"><span>Total paid</span><span>${payPeso(settlement.total)}</span></div>`;
     }
+    const invoice = document.getElementById('settleInvoice');
+    if (invoice && step === 4) {
+      const saved = settlement.receipt || {};
+      const client = getClientInfo();
+      const days = settlement.days === 1 ? 'day' : 'days';
+      const meta = document.getElementById('settleInvoiceMeta');
+      if (meta) meta.textContent = `${saved.id || 'Receipt'} · ${formatDate(saved.issuedAt)}`;
+      invoice.innerHTML = `
+        <p class="settle-brand">FARMEZ</p>
+        <div class="settle-jobline"><strong>${escapeHtml(settleDraft.title)}</strong><span class="settle-agency">${escapeHtml(settleDraft.agency)}</span></div>
+        <div class="settle-row"><span>Bill to</span><b>${escapeHtml(client.name || flowClientName(settleDraft.flow))}</b></div>
+        <div class="settle-row"><span>Paid to</span><b>${escapeHtml(settleDraft.agency)}</b></div>
+        <div class="settle-row"><span>Method</span><b>${escapeHtml(saved.methodLabel || method.name)}</b></div>
+        <div class="settle-row"><span>Worker wages<small>${settlement.workers} workers × ${payPeso(settlement.daily)} × ${settlement.days} ${days}</small></span><b>${payPeso(settlement.wages)}</b></div>
+        <div class="settle-row"><span>FarmEZ service fee</span><b>${payPeso(settlement.fee)}</b></div>
+        <div class="settle-due"><span>Total paid</span><span>${payPeso(settlement.total)}</span></div>`;
+    }
+  }
+
+  function flowClientName(flow) {
+    return flow?.clientName || 'Farm owner';
   }
 
   function openSettlement(job) {
@@ -1994,7 +2015,6 @@
       agency: flow.agencyName || job.agencyName || 'the agency',
       method: settleMethodFromFlow(flow),
       step: flow.settlement?.paidAt ? 3 : 1,
-      showReceiptId: false,
     };
     renderSettlement();
     const modal = document.getElementById('settlePayModal');
@@ -2036,20 +2056,16 @@
   }
 
   function revertPreviewPayment() {
-    const flag = 'farmez_revert_payment_ui_20261110v';
+    const flag = 'farmez_revert_payment_ui_20261110x';
     try {
       if (localStorage.getItem(flag)) return;
     } catch (e) { return; }
     const Flow = flowApi();
-    if (!Flow) return;
-    const client = getClientInfo();
-    (Flow.getFlowsForClient(client.id, client.name) || []).forEach((flow) => {
-      const settlement = flow.settlement;
-      if (!settlement) return;
-      if (settlement.paidAt || settlement.receipt || ['awaiting_agency', 'confirmed', 'paid'].includes(settlement.status)) {
-        delete flow.settlement;
-        Flow.upsertFlow(flow);
-      }
+    if (!Flow?.load || !Flow.upsertFlow) return;
+    (Flow.load() || []).forEach((flow) => {
+      if (!flow?.settlement) return;
+      delete flow.settlement;
+      Flow.upsertFlow(flow);
     });
     try { localStorage.setItem(flag, '1'); } catch (e) { /* ignore */ }
   }
@@ -4623,9 +4639,15 @@
     document.getElementById('settlePay')?.addEventListener('click', submitSettlementPayment);
     document.getElementById('settleReceiptBtn')?.addEventListener('click', () => {
       if (!settleDraft) return;
-      settleDraft.showReceiptId = true;
+      settleDraft.step = 4;
       renderSettlement();
     });
+    document.getElementById('settleInvoiceBack')?.addEventListener('click', () => {
+      if (!settleDraft) return;
+      settleDraft.step = 3;
+      renderSettlement();
+    });
+    document.getElementById('settleInvoiceDone')?.addEventListener('click', closeSettlement);
     document.getElementById('settleMethods')?.addEventListener('click', (e) => {
       const button = e.target.closest('[data-settle-method]');
       if (!button || !settleDraft) return;

@@ -932,7 +932,7 @@
         .help-ticket-btn:hover { background: #145c2c; }
         @media (max-width: 1100px) { .agency-cards-grid, .analytics-grid { grid-template-columns: 1fr; } .messages-layout { grid-template-columns: 1fr; } .two-col-dashboard { grid-template-columns: 1fr; } .help-support-grid { grid-template-columns: 1fr; } }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110v">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110x">
 </head>
 <body>
 
@@ -1536,6 +1536,16 @@
                 <button type="button" class="settle-go" id="settleDone">Done</button>
             </div>
         </div>
+        <div id="settleStep4" hidden>
+            <p class="settle-kicker">Invoice</p>
+            <h2>Receipt</h2>
+            <p class="settle-sub" id="settleInvoiceMeta"></p>
+            <div class="settle-sheet" id="settleInvoice"></div>
+            <div class="settle-actions">
+                <button type="button" class="settle-later" id="settleInvoiceBack">Back</button>
+                <button type="button" class="settle-go" id="settleInvoiceDone">Done</button>
+            </div>
+        </div>
     </div>
 </div>
 
@@ -1621,7 +1631,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/client-verified-portal.js?v=20261110w"></script>
+<script src="js/client-verified-portal.js?v=20261110x"></script>
     <script src="js/farmez-place-map.js?v=20261028aa"></script>
     <script src="js/client-verified-dashboard.boot.js?v=20261106p"></script>
 </body>

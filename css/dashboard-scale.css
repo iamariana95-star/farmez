@@ -2695,6 +2695,13 @@
     font-size: 26px;
 }
 
+.settle-brand {
+    margin: 0 0 2px;
+    color: #1f7b3e;
+    font-weight: 750;
+    letter-spacing: 0.04em;
+}
+
 #clientPayModal {
     z-index: 1200;
 }
