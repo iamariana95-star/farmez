@@ -311,6 +311,46 @@
     text-align: right;
 }
 
+#clientRequestsView {
+    margin-left: -14px;
+    width: calc(100% + 14px);
+}
+
+#clientRequestsView .chart-card,
+#clientRequestsView .jobs-table-wrap {
+    max-width: 100%;
+    overflow-x: hidden;
+}
+
+#clientRequestsTable {
+    width: 100%;
+    table-layout: fixed;
+}
+
+#clientRequestsTable th,
+#clientRequestsTable td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    padding: 8px 6px;
+}
+
+#clientRequestsTable th:first-child,
+#clientRequestsTable td:first-child {
+    padding-left: 14px;
+}
+
+#clientRequestsTable th:last-child,
+#clientRequestsTable td.action-cell {
+    width: 118px;
+    white-space: normal;
+    padding-right: 10px;
+}
+
+#clientRequestsTable .row-icons {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
 .request-split {
     display: grid;
     grid-template-columns: 1fr 1fr;
