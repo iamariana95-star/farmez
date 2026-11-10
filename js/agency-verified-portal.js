@@ -740,6 +740,10 @@
     state.profileServiceAreas = [...(state.profile.serviceAreas || [])];
     state.profileServices = [...(state.profile.services || [])];
     let remoteWorkers = [];
+    let workersReadFailed = false;
+    for (let attempt = 0; attempt < 15 && !window.farmezAPI?.getWorkersByAgency; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
     if (id && window.farmezAPI?.getWorkersByAgency) {
       try {
         const rows = await window.farmezAPI.getWorkersByAgency(id);
@@ -748,10 +752,21 @@
           if (worker) worker.firestoreId = String(row.firestoreId || row.id || worker.id || '');
           return worker;
         }).filter(Boolean);
-      } catch (e) { /* roster stays empty until it can be read */ }
+      } catch (e) {
+        workersReadFailed = true;
+      }
+    } else if (id) {
+      workersReadFailed = true;
     }
     if (!remoteWorkers.length && remote && Array.isArray(remote.crew)) {
       remoteWorkers = remote.crew.map(workerFromRemote).filter(Boolean);
+    }
+    if (!remoteWorkers.length && workersReadFailed) {
+      state.rosterReady = false;
+      renderAll();
+      refreshAdminProfileNotice();
+      notifyProfileGaps();
+      return;
     }
     if (remoteWorkers.length) {
       const local = state.workers || [];
