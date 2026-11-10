@@ -3391,6 +3391,7 @@
     color: #1f7b3e;
 }
 
+.crew-fit-primary:disabled,
 .crew-fit-ghost:disabled {
     opacity: 0.45;
     cursor: not-allowed;

@@ -1408,8 +1408,7 @@
     const breakdown = scored?.breakdown || agency.breakdown || raw?.breakdown || {};
     const locked = agencyLockedOut(job, agency.id);
     const chosen = chosenAgencyId(job) && String(chosenAgencyId(job)) === String(agency.id);
-    const gate = matchGate(score);
-    const blocked = locked || !gate.ok;
+    const blocked = locked;
     const jobId = options.jobId || job?.id || '';
     const place = shortPlace(agency.serviceArea) || 'Service area not added yet';
     const years = yearsInServiceLabel(agency.yearsInBusiness);
@@ -1452,7 +1451,7 @@
         <button type="button" class="crew-fit-primary" data-action="view-comparison" data-agency-id="${escapeHtml(agency.id)}"${jobAttr}>View details</button>
         <button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">Profile</button>
         <button type="button" class="crew-fit-ghost" data-action="chat-now" data-agency-id="${escapeHtml(agency.id)}"${jobAttr}>Chat</button>
-        ${options.showSend ? `<button type="button" class="crew-fit-ghost" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}"${jobAttr} ${blocked ? 'disabled' : ''}>${chosen ? 'Selected' : locked ? 'Closed' : 'Select'}</button>` : ''}
+        ${options.showSend !== false && jobId ? `<button type="button" class="crew-fit-ghost" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}"${jobAttr} ${blocked ? 'disabled' : ''}>${chosen ? 'Selected' : locked ? 'Closed' : 'Select'}</button>` : ''}
       </div>
     </article>`;
   }
@@ -2433,19 +2432,24 @@
     return /accepted|approved|confirmed|sent|waiting|contract|agreement|deploy|active|progress|completed/i.test(String(job?.status || ''));
   }
 
+  function agencyForSelection(agencyId, job) {
+    const listed = (job && (state.matches[job.id] || []).find((item) => String(item.id || item.agencyId) === String(agencyId))) || null;
+    return getAgency(agencyId) || (listed ? (normalizeAgencyCard(mergeCatalogAgency(listed)) || listed) : null);
+  }
+
   function submitRequestToAgency(agencyId) {
     const Flow = flowApi();
-    const agency = getAgency(agencyId);
     const job = state.activeJobId ? state.jobs.find((j) => j.id === state.activeJobId) : state.jobs.find((j) => !['Job Completed', 'Completed', 'Cancelled', 'Rated / Archived'].includes(j.status));
     if (!job) {
       Swal.fire({ icon: 'warning', title: 'No job posting', text: 'Post a job before sending it to an agency.', confirmButtonColor: '#1f7b3e' });
       return;
     }
-    if (!agency) return;
+    const agency = agencyForSelection(agencyId, job);
+    if (!agency) {
+      Swal.fire({ icon: 'warning', title: 'Agency not found', text: 'That agency is not available right now. Refresh and try again.', confirmButtonColor: '#1f7b3e' });
+      return;
+    }
     const chosen = chosenAgencyId(job);
-    const listed = (state.matches[job.id] || []).find((item) => String(item.id || item.agencyId) === String(agencyId));
-    const score = toMatchPercent(listed?.compatibility ?? listed?.score ?? scoreAgencyMatch(job, agency).score);
-    if (score < MATCH_MIN) return;
     if (chosen) {
       Swal.fire({
         icon: 'info',
@@ -2459,7 +2463,7 @@
     }
 
     job.status = Flow ? Flow.getClientLabel(Flow.FLOW.REQUEST_SENT) : 'Request Sent to Agency';
-    job.agencyId = agencyId;
+    job.agencyId = agency.id || agencyId;
     job.agencyName = agency.name;
     job.deploymentStatus = 'Awaiting agency response';
 
@@ -2468,7 +2472,7 @@
       flow = Flow.createFlowFromJob(job, agency, getClientInfo());
       Flow.addMessage(flow, 'client', `[Job Request Submitted]\nTitle: ${job.title}\nType of work: ${job.workType}\nWorkers: ${job.workersNeeded}\nLocation: ${job.location}\nDaily rate: ${formatPeso(job.hourlyRate)}\nYears of experience: ${experienceLabel(job.experienceYears)}\nSkills: ${(job.skills || []).join(', ')}`);
       state.activeChatFlowId = flow.id;
-      const chatKey = Flow.chatKey(job.id, agencyId);
+      const chatKey = Flow.chatKey(job.id, agency.id || agencyId);
       state.chats[chatKey] = flow.messages;
     } else {
       if (!state.chats[agencyId]) state.chats[agencyId] = [];
@@ -3576,8 +3580,7 @@
       const score = toMatchPercent(scored.score ?? agency.compatibility ?? agency.score);
       const locked = agencyLockedOut(job, agency.id);
       const chosen = chosenAgencyId(job) && String(chosenAgencyId(job)) === String(agency.id);
-      const gate = matchGate(score);
-      const blocked = locked || !gate.ok;
+      const blocked = locked;
       const headcount = crewHeadcount(job, agency, row.workers);
       const preview = shownCrew(job, agency).slice(0, 2);
       const extra = Math.max(0, (headcount || preview.length) - preview.length);
@@ -3637,7 +3640,6 @@
     const row = comparisonRow(job || { workersNeeded: 1, hourlyRate: agency.hourlyRate }, agency);
     const chosen = !!(job && chosenAgencyId(job) && String(chosenAgencyId(job)) === String(agency.id));
     const locked = agencyLockedOut(job, agency.id);
-    const gate = matchGate(agency.compatibility || agency.score || (job ? scoreAgencyMatch(job, agency).score : 0));
     const skills = (agency.jobTypes || []).join(', ') || '—';
     const canRate = jobRatesAllowed(job, agency.id);
     const priorRating = canRate ? existingJobRating(job, agency.id) : null;
@@ -3692,7 +3694,7 @@
       const selectLabel = chosen ? 'Selected' : locked ? 'Closed' : 'Select agency';
       actions.innerHTML = `
         <button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">View profile</button>
-        <button type="button" class="crew-fit-primary" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}" ${job?.id ? `data-job-id="${escapeHtml(job.id)}"` : ''} ${locked || chosen || !gate.ok ? 'disabled' : ''}>${selectLabel}</button>`;
+        <button type="button" class="crew-fit-primary" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}" ${job?.id ? `data-job-id="${escapeHtml(job.id)}"` : ''} ${locked || chosen ? 'disabled' : ''}>${selectLabel}</button>`;
     }
     modal.style.display = 'flex';
   }
