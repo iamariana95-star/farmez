@@ -1501,7 +1501,7 @@
     const clientAgreed = !!flow?.contract?.eSign?.client?.name || status === F?.AGREEMENT_CONFIRMED;
     const icon = (action, glyph, label, extra) => contractIcon(action, glyph, label, `data-id="${id}"`, extra);
     if (status === F?.REQUEST_SENT || status === F?.WAITING || ['New Request', 'Under Review', 'Waiting'].includes(record.status)) {
-      return `<span class="row-icons">${icon('approve-request', 'fa-check', 'Approve request', 'btn-accept')}</span>`;
+      return `<span class="row-icons">${icon('approve-request', 'fa-check', 'Approve', 'btn-accept')}</span>`;
     }
     if ((status === F?.OFFER_CONFIRMED || status === F?.WORKERS_CONFIRMED) && !hasContract) {
       return `<span class="row-icons">${icon('upload-contract-request', 'fa-file-contract', 'Release contract', 'btn-accept')}</span>`;
@@ -1509,8 +1509,11 @@
     if (!flowHasCrew(flow) && status !== F?.JOB_COMPLETED && (clientAgreed || status === F?.JOB_IN_PROGRESS || status === F?.WORKERS_DEPLOYED || status === F?.EXTENSION_PENDING)) {
       return `<span class="row-icons">${icon('confirm-deploy', 'fa-user-check', 'Deploy workers', 'btn-accept')}</span>`;
     }
-    if (status === F?.WORKERS_DEPLOYED || status === F?.JOB_IN_PROGRESS || status === F?.EXTENSION_PENDING || record.status === 'Workers Deployed' || record.status === 'Job In Progress' || record.status === 'Active') {
-      return `<span class="row-icons">${icon('open-progress', 'fa-eye', 'Open progress')}${icon('add-worker', 'fa-user-plus', 'Add worker', 'btn-accept')}</span>`;
+    if (status === F?.WORKERS_DEPLOYED || record.status === 'Workers Deployed') {
+      return `<span class="row-icons">${icon('mark-in-progress', 'fa-play', 'Active', 'btn-accept')}${icon('open-progress', 'fa-eye', 'Open progress')}${icon('add-worker', 'fa-user-plus', 'Add worker', 'btn-accept')}</span>`;
+    }
+    if (status === F?.JOB_IN_PROGRESS || status === F?.EXTENSION_PENDING || record.status === 'Job In Progress' || record.status === 'Active') {
+      return `<span class="row-icons">${icon('mark-completed', 'fa-check-circle', 'Completed', 'btn-accept')}${icon('open-progress', 'fa-eye', 'Open progress')}${icon('add-worker', 'fa-user-plus', 'Add worker', 'btn-accept')}</span>`;
     }
     return '';
   }
@@ -1628,7 +1631,7 @@
     const crew = document.getElementById('requestMatchCrew');
     if (crew) crew.innerHTML = onCrew && flow ? jobProgressHtml(flow, r) : matchingWorkersHtml(r);
     const detailId = escapeHtml(state.activeDetailFlowId);
-    const btn = (act, label, cls) => `<button type="button" class="btn-outline-sm${cls ? ' ' + cls : ''}" data-action="${act}" data-id="${detailId}" ${!isAgencyVerified() ? 'disabled' : ''}>${label}</button>`;
+    const btn = (act, label, cls) => `<button type="button" class="btn-outline-sm${cls ? ' ' + cls : ''}" data-action="${act}" data-id="${detailId}">${label}</button>`;
     let actionHtml = btn('chat-request', 'Chat with Client');
 
     const isIncoming = fs === F?.REQUEST_SENT || fs === F?.WAITING || ['New Request', 'Under Review', 'Waiting'].includes(r.status);
@@ -1660,7 +1663,7 @@
     if ((isApproved || isOfferConfirmed || isWorkersConfirmed || isDeployed || isInProgress) && !isCompleted) {
       actionHtml += btn('propose-workers', 'Propose Worker Count');
     }
-    if (isDeployed && hasContract && !isInProgress && !isCompleted) actionHtml += btn('mark-in-progress', 'Active', 'btn-accept');
+    if (isDeployed && !isInProgress && !isCompleted) actionHtml += btn('mark-in-progress', 'Active', 'btn-accept');
     if (isInProgress && !isCompleted && !isExtPending) actionHtml += btn('mark-completed', 'Mark Job Completed', 'btn-accept');
     if ((isDeployed || isInProgress) && !isExtPending) actionHtml += btn('request-extension', 'Request Extension');
     if (isExtPending) actionHtml += btn('confirm-extension', 'Confirm Extension', 'btn-accept') + btn('decline-extension', 'Decline Extension');
@@ -4737,12 +4740,17 @@
         state.reviewFlowId = id;
         confirmWorkersFromReview();
       }
-      if (action === 'approve-request') approveRequest(id);
-      if (action === 'accept-request') approveRequest(id);
+      if (action === 'approve-request' || action === 'accept-request') {
+        approveRequest(id || state.activeDetailFlowId);
+        return;
+      }
       if (action === 'decline-request') declineRequest(id);
       if (action === 'view-request' || action === 'open-progress') {
+        const pressed = e.target.closest('button, a, input, select, textarea');
+        if (pressed && pressed !== btn) return;
         state.workerPickMode = null;
         openRequestDetailModal(id);
+        return;
       }
       if (action === 'add-worker') {
         state.workerPickMode = 'add';
@@ -4766,21 +4774,29 @@
         confirmWorkersFromReview();
       }
       if (action === 'mark-in-progress') {
-        const flow = resolveRequestFlow(id, true);
-        if (flow) {
-          try {
-            flowApi().updateJobStatus(flow, 'job_in_progress');
-            syncRequestsFromFlow();
-            renderAll();
-            successPopup('Active', 'This job is now active.');
-          } catch (err) {
-            Swal.fire('Not yet', err.message || 'Upload the contract first.', 'warning');
-          }
+        const flow = resolveRequestFlow(id || state.activeDetailFlowId, true);
+        if (!flow || !flowApi()) {
+          Swal.fire('Not found', 'This job posting could not be opened. Refresh and try again.', 'warning');
+          return;
         }
+        try {
+          flowApi().updateJobStatus(flow, 'job_in_progress');
+          syncRequestsFromFlow();
+          renderAll();
+          if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
+          successPopup('Active', 'This job is now active.');
+        } catch (err) {
+          Swal.fire('Not yet', err.message || 'Deploy workers before marking this job active.', 'warning');
+        }
+        return;
       }
       if (action === 'mark-completed') {
-        const flow = resolveRequestFlow(id, true);
-        if (flow) {
+        const flow = resolveRequestFlow(id || state.activeDetailFlowId, true);
+        if (!flow || !flowApi()) {
+          Swal.fire('Not found', 'This job posting could not be opened. Refresh and try again.', 'warning');
+          return;
+        }
+        try {
           flowApi().updateJobStatus(flow, 'job_completed');
           (flow.deployment?.workerIds || []).forEach((wid) => {
             const w = findWorkerById(wid);
@@ -4794,6 +4810,8 @@
           renderAll();
           if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
           successPopup('Completed', 'This job is completed. The farm owner can confirm it and pay from the contract.');
+        } catch (err) {
+          Swal.fire('Not yet', err.message || 'This job cannot be completed yet.', 'warning');
         }
         return;
       }

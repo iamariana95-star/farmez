@@ -1403,7 +1403,8 @@
 
   function updateJobStatus(record, status) {
     if (status === 'job_in_progress') {
-      if (!record.contract) throw new Error('Upload the contract before marking the job in progress.');
+      const crew = (record.deployment?.workerIds || []).length || (record.deployment?.workerTracks || []).length;
+      if (!record.contract && !crew) throw new Error('Deploy workers or upload the contract before marking the job active.');
       setFlowStatus(record, FLOW.JOB_IN_PROGRESS);
       if (record.deployment) record.deployment.status = 'in_progress';
     } else if (status === 'job_completed') {

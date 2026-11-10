@@ -1530,11 +1530,23 @@
     if (filter.from && job.startDate && job.startDate < filter.from) return false;
     if (filter.to && job.startDate && job.startDate > filter.to) return false;
     const tab = state.postingStatusTab || 'all';
+    if (tab === 'all') return true;
     const status = String(job.status || '');
-    if (tab === 'matching' && !/match|posted/i.test(status)) return false;
-    if (tab === 'sent' && !/sent|selected|waiting|offer/i.test(status)) return false;
-    if (tab === 'active' && !/progress|deploy|assign|agreement|confirm/i.test(status)) return false;
-    if (tab === 'done' && !/completed|rated|ended|cancelled/i.test(status)) return false;
+    const flows = flowsForJob(job).map((flow) => String(flow.flowStatus || ''));
+    const has = (...keys) => flows.some((item) => keys.includes(item));
+    if (tab === 'done') {
+      return has('job_completed', 'rated_archived', 'terminated_by_parties') || /completed|rated|ended|cancelled/i.test(status);
+    }
+    if (tab === 'active') {
+      return has('job_in_progress', 'workers_deployed', 'extension_pending', 'agreement_confirmed')
+        || /job in progress|^active$|workers deployed|assigned workers|agreement confirmed|extension pending/i.test(status);
+    }
+    if (tab === 'approved') {
+      return has('agency_approved', 'offer_confirmed', 'workers_confirmed', 'contract_pending_review', 'revision_requested', 'agreement_confirmed', 'workers_deployed', 'job_in_progress', 'extension_pending', 'job_completed', 'rated_archived')
+        || /approved|offer confirmed|workers confirmed|contract|agreement|deployed|assigned workers|in progress|^active$|completed/i.test(status);
+    }
+    if (tab === 'sent') return has('request_sent', 'waiting', 'offer_pending') || /sent|selected|waiting|offer pending/i.test(status);
+    if (tab === 'matching') return has('request_posted', 'matched_agencies_found') || /match|posted/i.test(status);
     return true;
   }
 
@@ -4754,6 +4766,8 @@
     document.getElementById('postingStatusTabs')?.addEventListener('click', (event) => {
       const btn = event.target.closest('[data-posting-tab]');
       if (!btn) return;
+      event.preventDefault();
+      event.stopPropagation();
       state.postingStatusTab = btn.dataset.postingTab || 'all';
       applyRequestPane();
       renderRequestsView();
