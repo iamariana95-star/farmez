@@ -106,6 +106,13 @@
   }
 
   function agencyFilterToolbarHtml(id, withDates = true, withSort = true, withClear = true) {
+    const lookback = id === 'clientRequestsFilter' ? `
+        <select id="${id}Lookback" aria-label="Request lookback">
+          <option value="all" selected>All dates (workforce planning)</option>
+          <option value="6m">Last 6 months</option>
+          <option value="12m">Last 12 months</option>
+          <option value="24m">Last 24 months</option>
+        </select>` : '';
     const dates = withDates ? `
         <div class="filter-date-range" aria-label="Date range">
           <label class="filter-date-label" for="${id}DateFrom">From</label>
@@ -122,6 +129,7 @@
     return `
       <div class="agency-filter-toolbar" id="${id}">
         <input type="search" id="${id}Search" placeholder="Search this tab…" aria-label="Search">
+        ${lookback}
         ${dates}
         ${sort}
         ${withClear ? `<button type="button" class="filter-clear-btn" data-filter-clear="${id}"><i class="fas fa-times"></i> Clear</button>` : ''}
@@ -205,6 +213,10 @@
       if (key === 'messages') renderMessages();
     };
     bar.querySelectorAll('input, select').forEach((el) => {
+      if (el.id === `${barId}Lookback`) {
+        el.addEventListener('change', () => applyRequestLookback(el.value || 'all'));
+        return;
+      }
       el.addEventListener('input', persistAndRender);
       el.addEventListener('change', persistAndRender);
     });
@@ -215,10 +227,12 @@
       const from = document.getElementById(`${barId}DateFrom`);
       const to = document.getElementById(`${barId}DateTo`);
       const sort = document.getElementById(`${barId}Sort`);
+      const lookback = document.getElementById(`${barId}Lookback`);
       if (search) search.value = '';
       if (from) from.value = '';
       if (to) to.value = '';
       if (sort) sort.value = 'recent';
+      if (lookback) lookback.value = 'all';
       state.globalSearchQuery = '';
       state.tabFilters[key] = { search: '', from: '', to: '', sort: 'recent' };
       persistAndRender();
@@ -330,8 +344,9 @@
           fileName: f.contract.fileName,
           contractType: f.contract.contractType,
           notes: f.contract.notes,
-          status: f.flowStatus === Flow.FLOW.REVISION_REQUESTED ? 'Revision Requested' : (f.contract.status || 'Pending Client Review'),
+          status: f.flowStatus === Flow.FLOW.REVISION_REQUESTED ? 'Revision Requested' : (f.contract.status || 'Signed scan on file'),
           uploadedDate: f.contract.uploadedDate,
+          uploadedBy: f.contract.uploadedBy || 'agency',
           eSign: f.contract.eSign || {},
         };
         if (idx >= 0) state.contracts[idx] = row;
@@ -353,8 +368,9 @@
         fileName: r.contract.fileName,
         contractType: r.contract.contractType,
         notes: r.contract.notes,
-        status: r.flowStatus === flowApi()?.FLOW.REVISION_REQUESTED ? 'Revision Requested' : (r.contract.status || 'Pending Client Review'),
+        status: r.flowStatus === flowApi()?.FLOW.REVISION_REQUESTED ? 'Revision Requested' : (r.contract.status || 'Signed scan on file'),
         uploadedDate: r.contract.uploadedDate,
+        uploadedBy: r.contract.uploadedBy || 'agency',
         eSign: r.contract.eSign || {},
       };
       if (idx >= 0) state.contracts[idx] = row;
@@ -917,6 +933,12 @@
 
     state.requests = load(STORAGE.requests, []);
     state.workers = recoverWorkers(STORAGE);
+    try {
+      const seedResult = window.FarmEZWorkforceSeed?.ensureAgencyWorkforceSeed?.({ agencyId: getAgencyId() });
+      if (seedResult?.seeded) {
+        state.workers = recoverWorkers(STORAGE);
+      }
+    } catch (e) { /* seed optional */ }
     state.assignments = load(STORAGE.assignments, []);
     if (!Array.isArray(state.assignments)) state.assignments = [];
     state.contracts = load(STORAGE.contracts, []);
@@ -1271,12 +1293,28 @@
     return w;
   }
 
-  function eSignSummary(eSign) {
-    const es = eSign || {};
-    if (es.client?.name && es.agency?.name) return 'Fully signed';
-    if (es.agency?.name) return 'Agency signed — waiting on client';
-    if (es.client?.name) return 'Client signed — waiting on you';
-    return 'Not signed';
+  function contractUploadPartyLabel(contract) {
+    const by = contract?.uploadedBy || contract?.eSign?.agency?.name || contract?.eSign?.client?.name;
+    if (by === 'client') return 'Client scan';
+    if (by === 'agency') return 'Agency scan';
+    if (contract?.fileName) return 'Signed scan on file';
+    return 'No file yet';
+  }
+
+  function agencyCanDeployFlow(flow) {
+    const Flow = flowApi();
+    if (!flow || !Flow) return false;
+    if (flowHasCrew(flow)) return false;
+    if (typeof Flow.canDeployWorkers === 'function') return Flow.canDeployWorkers(flow);
+    const F = Flow.FLOW;
+    return [
+      F.AGENCY_APPROVED,
+      F.OFFER_CONFIRMED,
+      F.WORKERS_CONFIRMED,
+      F.CONTRACT_PENDING,
+      F.REVISION_REQUESTED,
+      F.AGREEMENT_CONFIRMED,
+    ].includes(flow.flowStatus);
   }
 
   function isInactiveContract(c) {
@@ -1427,7 +1465,7 @@
     const pending = state.requests.filter((r) => ['New Request', 'Under Review'].includes(r.status)).length;
     const available = state.workers.filter((w) => w.status === 'Available').length;
     const activeAsg = state.assignments.filter((a) => ['Assigned', 'In Progress', 'Pending Assignment', 'Deployed'].includes(a.status)).length;
-    const contractsAction = state.contracts.filter((c) => ['Pending Upload', 'Revision Requested', 'Pending Client Review', 'Contract Uploaded', 'Waiting for Client Confirmation'].includes(c.status)).length;
+    const contractsAction = state.contracts.filter((c) => ['Pending Upload', 'Revision Requested', 'Pending Client Review'].includes(c.status) || !c.fileName).length;
     const completed = state.requests.filter((r) => r.status === 'Completed' || r.flowStatus === flowApi()?.FLOW.JOB_COMPLETED).length;
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
     set('kpiPendingRequests', pending);
@@ -1476,7 +1514,7 @@
   function renderDashboardContractsPreview() {
     const tbody = document.getElementById('dashboardContractsPreview');
     if (!tbody) return;
-    const pending = state.contracts.filter((c) => ['Pending Upload', 'Pending Client Review', 'Revision Requested'].includes(c.status)).slice(0, 4);
+    const pending = state.contracts.filter((c) => !c.fileName || ['Pending Upload', 'Pending Client Review', 'Revision Requested'].includes(c.status)).slice(0, 4);
     tbody.innerHTML = pending.length
       ? pending.map((c) => `
         <tr>
@@ -1512,16 +1550,11 @@
     const status = requestFlowStatus(record);
     const id = escapeHtml(record.flowId || record.id);
     const flow = Flow?.getFlowById(record.flowId || record.id);
-    const hasContract = !!flow?.contract?.fileName;
-    const clientAgreed = !!flow?.contract?.eSign?.client?.name || status === F?.AGREEMENT_CONFIRMED;
     const icon = (action, glyph, label, extra) => contractIcon(action, glyph, label, `data-id="${id}"`, extra);
     if (status === F?.REQUEST_SENT || status === F?.WAITING || ['New Request', 'Under Review', 'Waiting'].includes(record.status)) {
       return `<span class="row-icons">${icon('approve-request', 'fa-check', 'Approve', 'btn-accept')}</span>`;
     }
-    if ((status === F?.OFFER_CONFIRMED || status === F?.WORKERS_CONFIRMED) && !hasContract) {
-      return `<span class="row-icons">${icon('upload-contract-request', 'fa-file-contract', 'Release contract', 'btn-accept')}</span>`;
-    }
-    if (!flowHasCrew(flow) && status !== F?.JOB_COMPLETED && (clientAgreed || status === F?.JOB_IN_PROGRESS || status === F?.WORKERS_DEPLOYED || status === F?.EXTENSION_PENDING)) {
+    if (agencyCanDeployFlow(flow)) {
       return `<span class="row-icons">${icon('confirm-deploy', 'fa-user-check', 'Deploy workers', 'btn-accept')}</span>`;
     }
     if (status === F?.WORKERS_DEPLOYED || record.status === 'Workers Deployed') {
@@ -1620,8 +1653,8 @@
       <div><dt>Job Title</dt><dd>${escapeHtml(r.jobTitle)}</dd></div>
       <div><dt>Farm Category</dt><dd>${escapeHtml(r.farmCategory || r.workType)}</dd></div>
       <div><dt>Type of work</dt><dd>${escapeHtml(r.workType)}</dd></div>
-      <div><dt>Location</dt><dd>${locationHtml(r)}</dd></div>
-      <div><dt>Workers Needed</dt><dd>${r.workersNeeded}${flow?.proposedWorkersNeeded ? ` · agency proposed ${flow.proposedWorkersNeeded}` : ''}</dd></div>
+      <div><dt>Farms / locations</dt><dd>${farmsLocationHtml(flow || r)}</dd></div>
+      <div><dt>Workers Needed</dt><dd>${r.workersNeeded}${flow?.proposedWorkersNeeded ? ` · agency proposed ${flow.proposedWorkersNeeded}` : ''}${(flow || r).workerDistributionMode === 'per_farm_quota' && farmSitesOf(flow || r).length > 1 ? ' · per-farm quotas' : ''}</dd></div>
       <div><dt>Received</dt><dd>${formatDateTime(r.receivedAt)}</dd></div>
       <div><dt>Start date</dt><dd>${formatDate(r.startDate || r.dateNeeded)}</dd></div>
       <div><dt>End date</dt><dd>${formatDate(r.endDate) || ((r.durationWeeks || 1) + ' week(s)')}</dd></div>
@@ -1652,29 +1685,19 @@
     const isIncoming = fs === F?.REQUEST_SENT || fs === F?.WAITING || ['New Request', 'Under Review', 'Waiting'].includes(r.status);
     const isOfferConfirmed = fs === F?.OFFER_CONFIRMED;
     const isWorkersConfirmed = fs === F?.WORKERS_CONFIRMED;
-    const isApproved = fs === F?.AGENCY_APPROVED || r.status === 'Accepted' || r.status === 'Approved / Awaiting Agreement';
+    const isApproved = fs === F?.AGENCY_APPROVED || r.status === 'Accepted' || r.status === 'Approved / Awaiting Agreement' || r.status === 'Approved — Ready to Deploy';
     const isDeployed = fs === F?.WORKERS_DEPLOYED || r.status === 'Workers Deployed';
     const isInProgress = fs === F?.JOB_IN_PROGRESS || r.status === 'Job In Progress' || r.status === 'In Progress' || r.status === 'Active';
     const isCompleted = fs === F?.JOB_COMPLETED || r.status === 'Completed';
-    const clientAgreed = !!flow?.contract?.eSign?.client?.name || fs === F?.AGREEMENT_CONFIRMED;
     const hasCrew = flowHasCrew(flow);
-    const canDeploy = clientAgreed && !isCompleted && !hasCrew;
+    const canDeploy = agencyCanDeployFlow(flow) && !isCompleted;
     const isExtPending = fs === F?.EXTENSION_PENDING || /extension pending/i.test(r.status || '');
-    const contractReady = Flow?.contractUploadAllowed?.(flow) && !isCompleted;
-    const hasContract = !!flow?.contract?.fileName;
 
     if (isIncoming) {
       actionHtml += btn('approve-request', 'Approve request', 'btn-accept') + btn('decline-request', 'Decline');
     }
-    if ((isOfferConfirmed || isWorkersConfirmed) && !hasContract) {
-      actionHtml += btn('upload-contract-request', 'Release contract', 'btn-accept');
-    }
     if (canDeploy) actionHtml += btn('confirm-deploy', 'Deploy workers', 'btn-accept');
     if (hasCrew && (isDeployed || isInProgress || isExtPending) && !isCompleted) actionHtml += btn('add-worker', 'Add worker', 'btn-accept');
-    if (contractReady && !hasContract && !isIncoming && !isApproved) actionHtml += btn('upload-contract-request', 'Release contract');
-    if (contractReady && hasContract && !clientAgreed && (fs === F?.REVISION_REQUESTED || fs === F?.CONTRACT_PENDING || isOfferConfirmed || isWorkersConfirmed)) {
-      actionHtml += btn('upload-contract-request', 'Update contract');
-    }
     if ((isApproved || isOfferConfirmed || isWorkersConfirmed || isDeployed || isInProgress) && !isCompleted) {
       actionHtml += btn('propose-workers', 'Propose Worker Count');
     }
@@ -1684,8 +1707,7 @@
     if (isExtPending) actionHtml += btn('confirm-extension', 'Confirm Extension', 'btn-accept') + btn('decline-extension', 'Decline Extension');
     if (isCompleted) actionHtml += btn('archive-request', 'Archive Record');
     const payStatus = flow?.settlement?.status;
-    if (isCompleted && payStatus === 'awaiting_agency') actionHtml += btn('confirm-payment', 'Confirm payment', 'btn-accept');
-    if (isCompleted && flow?.settlement?.agencyConfirmedAt && !flow?.settlement?.receipt) actionHtml += btn('issue-receipt', 'Generate receipt', 'btn-accept');
+    if (isCompleted && payStatus === 'awaiting_agency') actionHtml += btn('confirm-payment', 'Verify & release payment', 'btn-accept');
     if (isCompleted && flow?.settlement?.receipt) actionHtml += btn('view-receipt', 'Receipt');
     const canEnd = Flow?.canTerminateArrangement?.(flow);
     if (canEnd) actionHtml += btn('end-arrangement', 'End Arrangement');
@@ -1921,7 +1943,7 @@
         <div><dt>Client</dt><dd>${escapeHtml(record.clientName || '—')}</dd></div>
         <div><dt>Job title</dt><dd>${escapeHtml(record.jobTitle || '—')}</dd></div>
         <div><dt>Work type</dt><dd>${escapeHtml(record.workType || '—')}</dd></div>
-        <div><dt>Location</dt><dd>${locationHtml(record)}</dd></div>
+        <div><dt>Farms / locations</dt><dd>${farmsLocationHtml(record)}</dd></div>
         <div><dt>Daily rate</dt><dd>${formatPesoRate(record.hourlyRate)}</dd></div>
         <div><dt>Date</dt><dd>${escapeHtml(formatDate(record.startDate || record.dateNeeded))} – ${escapeHtml(formatDate(record.endDate) || '—')}</dd></div>
         <div><dt>Time</dt><dd>${escapeHtml(formatClock(record.startTime) || '—')} – ${escapeHtml(formatClock(record.endTime) || '—')}</dd></div>
@@ -2211,11 +2233,9 @@
     const Flow = flowApi();
     const flow = resolveRequestFlow(flowId, true);
     if (!flow) return Swal.fire('Error', 'Could not find this request.', 'warning');
-    const clientAgreed = !!flow.contract?.eSign?.client?.name || flow.flowStatus === Flow?.FLOW?.AGREEMENT_CONFIRMED
-      || flow.flowStatus === Flow?.FLOW?.WORKERS_DEPLOYED
-      || flow.flowStatus === Flow?.FLOW?.JOB_IN_PROGRESS;
-    if (!clientAgreed) {
-      return Swal.fire('Not ready', 'Deploy workers after the client agrees to the contract.', 'info');
+    const alreadyOnJob = flow.flowStatus === Flow?.FLOW?.WORKERS_DEPLOYED || flow.flowStatus === Flow?.FLOW?.JOB_IN_PROGRESS;
+    if (!alreadyOnJob && !agencyCanDeployFlow(flow)) {
+      return Swal.fire('Not ready', 'Approve this request first. After that you can deploy matched workers. Sign contracts face to face and upload the scan in Contract Vault.', 'info');
     }
     state.activeDeployFlowId = flow.id;
     state.workerPickMode = 'deploy';
@@ -2226,21 +2246,28 @@
     const confirmBtn = document.getElementById('confirmDeployBtn');
     if (!summary || !list || !modal) return;
 
+    const sites = farmSitesOf(flow);
+    const multiFarm = sites.length > 1;
+    const needed = requestedCrewCap(flow);
     summary.innerHTML = `
       <p><strong>${escapeHtml(flow.jobTitle)}</strong> · ${escapeHtml(flow.clientName)}</p>
-      <p>Workers needed: <strong>${flow.workersNeeded}</strong> · Skills: ${escapeHtml((flow.skills || []).join(', '))}</p>
-      <p>You can select ${requestedCrewCap(flow)} and no more.</p>
-      <p>Location: ${escapeHtml(flow.location)} · Start: ${formatDate(flow.startDate)} · End: ${formatDate(flow.endDate || flow.deployment?.endDate)}</p>`;
+      <p>Workers required: <strong>${needed}</strong> · Skills: ${escapeHtml((flow.skills || []).join(', '))}</p>
+      <p>Matched names below are <strong>recommendations only</strong>. You choose the final crew manually (skills, availability, and headcount).</p>
+      <p>You can select up to ${needed} worker${needed === 1 ? '' : 's'}.${multiFarm ? ' Assign workers to each farm up to that farm’s quota.' : ''}</p>
+      <div style="margin-top:6px;">${farmsLocationHtml(flow)}</div>
+      <p>Start: ${formatDate(flow.startDate)} · End: ${formatDate(flow.endDate || flow.deployment?.endDate)}</p>
+      ${multiFarm ? '<p style="font-size:12px;color:#6f9a7c;margin-top:6px;"><strong>Review default:</strong> per-farm quotas — pick a farm for each selected worker.</p>' : ''}`;
 
     list.innerHTML = deployWorkerChoicesHtml(flow);
-    list.dataset.workerCap = String(requestedCrewCap(flow));
+    list.dataset.workerCap = String(needed);
+    updateDeploySelectionCounter(needed, 0);
 
     const p = state.profile;
     const cp = document.getElementById('deployContactPerson');
     const cph = document.getElementById('deployContactPhone');
     if (cp) cp.value = p.repName || '';
     if (cph) cph.value = p.phone || '';
-    if (confirmBtn) confirmBtn.innerHTML = '<i class="fas fa-user-check"></i> Confirm';
+    if (confirmBtn) confirmBtn.innerHTML = '<i class="fas fa-user-check"></i> Confirm deployment';
     modal.style.display = 'flex';
   }
 
@@ -2256,38 +2283,118 @@
     const confirmBtn = document.getElementById('confirmDeployBtn');
     if (!summary || !list || !modal) return;
 
+    const sites = farmSitesOf(flow);
+    const multiFarm = sites.length > 1;
+    const needed = requestedCrewCap(flow);
     summary.innerHTML = `
       <p><strong>${escapeHtml(flow.jobTitle)}</strong> · ${escapeHtml(flow.clientName)}</p>
-      <p>Choose the workers for this client. Confirming them deploys them on this job.</p>
-      <p>Workers needed: <strong>${flow.workersNeeded}</strong> · Skills: ${escapeHtml((flow.skills || []).join(', '))}</p>
-      <p>You can select ${requestedCrewCap(flow)} and no more.</p>
-      <p>Location: ${escapeHtml(flow.location)}</p>`;
+      <p>Matched workers are <strong>recommendations</strong>. Confirming deploys only the crew you select.</p>
+      <p>Workers required: <strong>${needed}</strong> · Skills: ${escapeHtml((flow.skills || []).join(', '))}</p>
+      <p>You choose the final deployment manually — skills, availability, and required headcount.${multiFarm ? ' Assign workers to each farm up to that farm’s quota.' : ''}</p>
+      <div style="margin-top:6px;">${farmsLocationHtml(flow)}</div>
+      ${multiFarm ? '<p style="font-size:12px;color:#6f9a7c;margin-top:6px;"><strong>Review default:</strong> per-farm quotas — pick a farm for each selected worker.</p>' : ''}`;
 
     list.innerHTML = deployWorkerChoicesHtml(flow);
-    list.dataset.workerCap = String(requestedCrewCap(flow));
+    list.dataset.workerCap = String(needed);
+    updateDeploySelectionCounter(needed, 0);
 
-    if (confirmBtn) confirmBtn.innerHTML = '<i class="fas fa-user-check"></i> Assign';
+    if (confirmBtn) confirmBtn.innerHTML = '<i class="fas fa-user-check"></i> Confirm deployment';
     modal.style.display = 'flex';
   }
 
+  function updateDeploySelectionCounter(required, selected) {
+    const wrap = document.getElementById('deploySelectionCounter');
+    const selectedEl = document.getElementById('deploySelectedCount');
+    const requiredEl = document.getElementById('deployRequiredCount');
+    const list = document.getElementById('deployWorkersList');
+    const needed = Number.isFinite(Number(required))
+      ? Number(required)
+      : Number(list?.dataset.workerCap || 0);
+    const count = Number.isFinite(Number(selected))
+      ? Number(selected)
+      : document.querySelectorAll('#deployWorkersList .deploy-worker-check:checked').length;
+    if (selectedEl) selectedEl.textContent = String(count);
+    if (requiredEl) requiredEl.textContent = String(needed);
+    if (!wrap) return;
+    wrap.classList.toggle('is-complete', needed > 0 && count === needed);
+    wrap.classList.toggle('is-over', needed > 0 && count > needed);
+    wrap.setAttribute('aria-label', `Selected ${count} of ${needed} required workers`);
+  }
+
+  function scoreWorkerCloseness(flow, worker) {
+    const needed = [].concat(flow?.skills || [], flow?.workType || []);
+    let skill = workerMeetsSkillRequest(worker, flow) ? 1 : 0;
+    if (!needed.filter(Boolean).length) skill = 0.5;
+    const wanted = Number(flow?.experienceYears) || 0;
+    const have = Number(worker?.experience ?? worker?.yearsExperience) || 0;
+    const experience = wanted > 0 ? Math.min(1, have / wanted) : Math.min(1, have / 10);
+    const jobLoc = String(flow?.location || '').toLowerCase();
+    const workerLoc = String(worker?.location || '').toLowerCase();
+    let location = 0.5;
+    if (jobLoc && workerLoc) {
+      const city = jobLoc.split(',')[0].trim();
+      if (city && workerLoc.includes(city)) location = 1;
+      else if (jobLoc.split(/[\s,]+/).filter((t) => t.length > 3).some((t) => workerLoc.includes(t))) location = 0.6;
+      else location = 0.25;
+    }
+    return Math.round((0.5 * skill + 0.3 * experience + 0.2 * location) * 100);
+  }
+
   function deployWorkerChoicesHtml(flow) {
-    const ordered = (state.workers || []).slice().sort((a, b) => {
-      const skill = (workerMeetsSkillRequest(b, flow) ? 1 : 0) - (workerMeetsSkillRequest(a, flow) ? 1 : 0);
+    const sites = farmSitesOf(flow);
+    const multiFarm = sites.length > 1;
+    const siteOptions = sites.map((site) =>
+      `<option value="${escapeHtml(site.id)}">${escapeHtml(site.name || 'Farm')} (${Number(site.workersNeeded) || 0})</option>`
+    ).join('');
+    const scored = (state.workers || []).map((w) => ({
+      ...w,
+      closeness: scoreWorkerCloseness(flow, w),
+      meets: workerMeetsSkillRequest(w, flow),
+    }));
+    const ordered = scored.slice().sort((a, b) => {
+      const skill = (b.meets ? 1 : 0) - (a.meets ? 1 : 0);
       if (skill) return skill;
+      const close = (Number(b.closeness) || 0) - (Number(a.closeness) || 0);
+      if (close) return close;
       return (String(b.status || '') === 'Available' ? 1 : 0) - (String(a.status || '') === 'Available' ? 1 : 0);
     });
-    return ordered.map((w) => {
+    const topClosest = ordered.filter((w) => workerStatusBucket(w) === 'Available').slice(0, 10);
+    const noneFit = ordered.every((w) => !w.meets);
+    const farmHint = multiFarm
+      ? `<p class="match-crew-note">Per-farm quotas: ${sites.map((s) => `${escapeHtml(s.name || 'Farm')}: ${Number(s.workersNeeded) || 0}`).join(' · ')}</p>`
+      : '';
+    const matchHint = noneFit
+      ? `<div class="no-match-panel" style="margin-bottom:10px;"><p><strong>No strong skill matches right now.</strong> Closest available workers are shown as <em>recommendations</em> only — you still decide the final crew.</p></div>`
+      : `<p class="match-crew-note">System recommendations: up to 10 workers closest to this request (${topClosest.length} highlighted). Final deployment is your manual decision.</p>`;
+    const highlightIds = new Set(topClosest.map((w) => String(w.id)));
+    const rows = ordered.map((w) => {
       const busy = workerBusyHint(w, flow);
-      const meets = workerMeetsSkillRequest(w, flow);
+      const meets = !!w.meets;
       const available = workerStatusBucket(w) === 'Available';
       const disabled = !isAgencyVerified() || !available || !!busy;
       const contactBits = [w.contact, w.communityContact ? `via ${w.communityContact}` : ''].filter(Boolean).join(' · ');
-      const badge = meets ? '<span class="match-badge match-high">Meets skills</span>' : '';
-      return `<label class="deploy-worker-row ${disabled ? 'disabled' : ''}">
-        <input type="checkbox" class="deploy-worker-check" value="${w.id}" ${disabled ? 'disabled' : ''}>
-        <div style="flex:1;"><strong>${escapeHtml(w.fullName)}</strong> · ${escapeHtml(w.location)} · ${escapeHtml(w.status)}<br>
-        <small>${escapeHtml(workerSkillNames(w).join(', ') || 'No skills listed')}${contactBits ? ' · ' + escapeHtml(contactBits) : ''}${busy ? ' · ' + escapeHtml(busy) : ''}</small></div>${badge}</label>`;
+      const isRecommended = highlightIds.has(String(w.id));
+      let badge = '';
+      if (isRecommended) {
+        badge = meets
+          ? '<span class="match-badge match-high is-recommendation">Recommendation · Meets skills</span>'
+          : `<span class="match-badge is-recommendation">Recommendation · Closest ${w.closeness}%</span>`;
+      } else if (meets) {
+        badge = '<span class="match-badge match-high">Meets skills</span>';
+      }
+      const farmSelect = multiFarm
+        ? `<select class="deploy-worker-site" data-worker-id="${w.id}" ${disabled ? 'disabled' : ''} style="margin-top:6px;max-width:100%;"><option value="">Assign to farm…</option>${siteOptions}</select>`
+        : (sites[0] ? `<input type="hidden" class="deploy-worker-site" data-worker-id="${w.id}" value="${escapeHtml(sites[0].id)}">` : '');
+      return `<div class="deploy-worker-row ${disabled ? 'disabled' : ''}${isRecommended ? ' is-top-match' : ''}">
+        <label style="display:flex;gap:10px;align-items:flex-start;flex:1;margin:0;cursor:pointer;">
+          <input type="checkbox" class="deploy-worker-check" value="${w.id}" ${disabled ? 'disabled' : ''}>
+          <span style="flex:1;"><strong>${escapeHtml(w.fullName)}</strong> · ${escapeHtml(w.location)} · ${escapeHtml(w.status)}<br>
+          <small>${escapeHtml(workerSkillNames(w).join(', ') || 'No skills listed')}${contactBits ? ' · ' + escapeHtml(contactBits) : ''}${busy ? ' · ' + escapeHtml(busy) : ''}</small></span>
+        </label>
+        ${farmSelect}${badge}
+      </div>`;
     }).join('') || '<p class="empty-note">No workers in pool. Add workers first.</p>';
+    return farmHint + matchHint + rows;
   }
 
   function closeDeployModal() {
@@ -2870,6 +2977,34 @@
     if (nextCount > cap) {
       return Swal.fire('Worker limit', `This client asked for ${cap} ${cap === 1 ? 'worker' : 'workers'}. You cannot select more than that.`, 'info');
     }
+
+    const sites = farmSitesOf(flow);
+    const siteByWorker = {};
+    const countsBySite = {};
+    let missingFarm = false;
+    ids.forEach((wid) => {
+      const select = [...document.querySelectorAll('.deploy-worker-site')].find(
+        (el) => String(el.getAttribute('data-worker-id')) === String(wid)
+      );
+      const siteId = select?.value || (sites.length === 1 ? sites[0].id : '');
+      if (sites.length > 1 && !siteId) missingFarm = true;
+      siteByWorker[String(wid)] = siteId || null;
+      if (siteId) countsBySite[siteId] = (countsBySite[siteId] || 0) + 1;
+    });
+    if (missingFarm) {
+      return Swal.fire('Assign farms', 'This request has multiple farms. Choose which farm each selected worker is assigned to.', 'warning');
+    }
+    for (const site of sites) {
+      const quota = Number(site.workersNeeded) || 0;
+      const assigned = countsBySite[site.id] || 0;
+      if (quota > 0 && assigned > quota) {
+        return Swal.fire(
+          'Farm quota',
+          `“${site.name || 'Farm'}” only needs ${quota} worker${quota === 1 ? '' : 's'}. You selected ${assigned}.`,
+          'info'
+        );
+      }
+    }
     const alreadyOut = ids.map((id) => findWorkerById(id)).filter((worker) => {
       if (!worker) return false;
       if (workerStatusBucket(worker) === 'Inactive' || workerStatusBucket(worker) === 'Unavailable') return true;
@@ -2911,11 +3046,16 @@
 
     const workerTracks = ids.map((wid) => {
       const worker = findWorkerById(wid);
+      const siteId = siteByWorker[String(wid)] || null;
+      const site = sites.find((s) => String(s.id) === String(siteId));
       return {
         workerId: wid,
         name: worker?.fullName || wid,
         status: 'Scheduled',
         note: '',
+        siteId,
+        siteName: site?.name || '',
+        place: site?.location || flow.location || '',
         progress: clampProgress(worker?.progress),
         updatedAt: new Date().toISOString(),
       };
@@ -2925,6 +3065,7 @@
       if (worker?.deployment) {
         worker.deployment.fieldStatus = 'Scheduled';
         worker.deployment.fieldNote = '';
+        worker.deployment.siteId = siteByWorker[String(wid)] || null;
       }
       if (worker) publishEditedWorker(worker);
     });
@@ -2934,25 +3075,40 @@
     const nextIds = adding ? [...new Set([...priorIds, ...ids.map(String)])] : ids;
     const addedTracks = (adding ? ids.filter((id) => !priorIds.includes(String(id))) : ids).map((wid) => {
       const worker = findWorkerById(wid);
+      const siteId = siteByWorker[String(wid)] || null;
+      const site = sites.find((s) => String(s.id) === String(siteId));
       return {
         workerId: wid,
         name: worker?.fullName || wid,
         status: 'Scheduled',
         note: '',
+        siteId,
+        siteName: site?.name || '',
+        place: site?.location || flow.location || '',
         progress: clampProgress(worker?.progress),
         updatedAt: new Date().toISOString(),
       };
     });
     const nextTracks = adding ? priorTracks.concat(addedTracks) : workerTracks;
+    const siteAssignments = sites.map((site) => ({
+      siteId: site.id,
+      siteName: site.name,
+      location: site.location,
+      workersNeeded: Number(site.workersNeeded) || 0,
+      workerIds: nextTracks.filter((row) => String(row.siteId) === String(site.id)).map((row) => row.workerId),
+    }));
     const keepProgress = priorStatus === Flow.FLOW.JOB_IN_PROGRESS;
     Flow.deployWorkers(flow, {
       workersAssigned: nextIds.length,
       workerIds: nextIds,
       workerTracks: nextTracks,
+      siteAssignments,
       startDate: flow.startDate,
       endDate: resolvedEnd,
       agencyContactPerson: document.getElementById('deployContactPerson')?.value?.trim() || state.profile.repName,
       agencyContactPhone: document.getElementById('deployContactPhone')?.value?.trim() || state.profile.phone,
+      agencyOfficeAddress: state.profile.officeAddress || '',
+      agencyPayoutNotes: state.profile.payoutNotes || '',
     });
     if (keepProgress && flow.contract) {
       Flow.updateJobStatus(flow, 'job_in_progress');
@@ -3006,25 +3162,25 @@
     const flow = resolveRequestFlow(flowId, true);
     if (!flow || !Flow) return Swal.fire('Error', 'Could not find this request.', 'warning');
     if (!Flow.contractUploadAllowed(flow)) {
-      return Swal.fire('Not yet', 'Approve the request and wait for the client to confirm. Then release the contract.', 'info');
+      return Swal.fire('Not yet', 'Approve the request first. Sign the contract face to face, then upload the signed photo or PDF here.', 'info');
     }
-    const releasing = !flow.contract?.fileName;
+    const replacing = !!flow.contract?.fileName;
     Swal.fire({
-      title: releasing ? 'Release contract' : 'Upload agreement',
+      title: replacing ? 'Replace signed scan' : 'Upload signed contract',
       html: `
         <div class="agreement-upload">
-          <p class="agreement-upload-kicker">Client–agency agreement</p>
-          <p class="agreement-upload-note">The client will see this agreement on the job card and in Contract Vault. They agree before you deploy workers. Replacing a file clears the previous agreement.</p>
-          <label class="agreement-file-btn" for="swalContractFile"><i class="fas fa-file-upload"></i> Choose file</label>
+          <p class="agreement-upload-kicker">Face-to-face signing only</p>
+          <p class="agreement-upload-note">Sign with the client in person, then upload a photo or PDF of the signed paperwork. This does not block deploying workers.</p>
+          <label class="agreement-file-btn" for="swalContractFile"><i class="fas fa-file-upload"></i> Choose photo or PDF</label>
           <input type="file" id="swalContractFile" class="agreement-file-input" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg">
           <p id="swalContractFileName" class="agreement-file-name">No file chosen</p>
-          <label for="swalContractNotes">Notes to client</label>
-          <textarea id="swalContractNotes" rows="2" placeholder="Optional message about this agreement"></textarea>
+          <label for="swalContractNotes">Notes</label>
+          <textarea id="swalContractNotes" rows="2" placeholder="Optional note about this signed document"></textarea>
         </div>`,
       showCancelButton: true,
       showCloseButton: true,
       allowOutsideClick: true,
-      confirmButtonText: 'Upload',
+      confirmButtonText: 'Upload scan',
       confirmButtonColor: '#1f7b3e',
       width: 460,
       didOpen: () => {
@@ -3041,8 +3197,9 @@
           ...read,
           contractType: 'Client-Agency Agreement',
           notes: document.getElementById('swalContractNotes')?.value?.trim() || '',
+          uploadedBy: 'agency',
         })).catch((err) => {
-          Swal.showValidationMessage(err.message || 'Choose a contract file');
+          Swal.showValidationMessage(err.message || 'Choose a signed contract file');
         });
       },
     }).then((res) => {
@@ -3050,7 +3207,7 @@
       try {
         Flow.uploadContract(flow, res.value);
       } catch (err) {
-        Swal.fire('Not yet', err.message || 'Deploy workers before uploading the contract.', 'warning');
+        Swal.fire('Could not upload', err.message || 'Try again.', 'warning');
         return;
       }
       syncRequestsFromFlow();
@@ -3059,15 +3216,10 @@
       renderAll();
       const N = notifyApi();
       const clientId = resolveClientRecipientId(flow);
-      const early = [Flow.FLOW.REQUEST_SENT, Flow.FLOW.WAITING, Flow.FLOW.OFFER_PENDING].includes(flow.flowStatus);
       if (N) {
-        N.notifyMatch('client', clientId, early ? 'Contract released' : 'Contract uploaded', early
-          ? `${getAgencyDisplayName()} released the agreement for "${flow.jobTitle}". Review it before you confirm the offer.`
-          : `${getAgencyDisplayName()} uploaded an agreement for "${flow.jobTitle}". Review it in Contract Vault.`, flow.jobId);
+        N.notifyMatch('client', clientId, 'Signed contract uploaded', `${getAgencyDisplayName()} uploaded a signed contract scan for "${flow.jobTitle}". You can also upload your copy in Contract Vault.`, flow.jobId);
       }
-      successPopup(early ? 'Contract released' : 'Uploaded', early
-        ? 'The client has the agreement. Confirm the offer after they can review it.'
-        : 'Contract sent for client review. Both parties can e-sign while the job is in progress.').then(() => promptAgencyEsign(flow.id));
+      successPopup('Uploaded', 'Signed contract scan is in Contract Vault. Deploy workers from Job Requests when you are ready.');
     });
   }
 
@@ -3096,6 +3248,120 @@
     return true;
   }
 
+  const WORKER_PROFILE_REVIEW_DAYS = 14;
+  const WORKER_PROFILE_SNOOZE_DAYS = 3;
+
+  function workerProfileReviewKey() {
+    return `farmez_worker_profile_review_${getAgencyId() || 'agency'}`;
+  }
+
+  function readWorkerProfileReviewState() {
+    try {
+      return JSON.parse(localStorage.getItem(workerProfileReviewKey()) || '{}') || {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  function writeWorkerProfileReviewState(next) {
+    try {
+      localStorage.setItem(workerProfileReviewKey(), JSON.stringify(next || {}));
+    } catch (e) { /* ignore */ }
+  }
+
+  function workerStatusCounts(workers) {
+    const list = Array.isArray(workers) ? workers : (state.workers || []);
+    const counts = {
+      total: list.length,
+      Available: 0,
+      Deployed: 0,
+      Unavailable: 0,
+      Inactive: 0,
+    };
+    list.forEach((worker) => {
+      const bucket = workerStatusBucket(worker);
+      if (Object.prototype.hasOwnProperty.call(counts, bucket)) counts[bucket] += 1;
+    });
+    return counts;
+  }
+
+  function paintWorkerPoolStats(workers) {
+    const counts = workerStatusCounts(workers);
+    const set = (id, value) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = String(value);
+    };
+    set('workerCountTotal', counts.total);
+    set('workerCountAvailable', counts.Available);
+    set('workerCountDeployed', counts.Deployed);
+    set('workerCountUnavailable', counts.Unavailable);
+    set('workerCountInactive', counts.Inactive);
+    set('workerFilterCountAll', counts.total);
+    set('workerFilterCountAvailable', counts.Available);
+    set('workerFilterCountDeployed', counts.Deployed);
+    set('workerFilterCountUnavailable', counts.Unavailable);
+    set('workerFilterCountInactive', counts.Inactive);
+    return counts;
+  }
+
+  function workerProfileReviewDue(stateData) {
+    const now = Date.now();
+    const snoozeUntil = Date.parse(stateData?.snoozeUntil || '');
+    if (Number.isFinite(snoozeUntil) && snoozeUntil > now) return false;
+    const lastReviewed = Date.parse(stateData?.lastReviewedAt || '');
+    if (!Number.isFinite(lastReviewed)) return true;
+    const elapsedDays = (now - lastReviewed) / 86400000;
+    return elapsedDays >= WORKER_PROFILE_REVIEW_DAYS;
+  }
+
+  function paintWorkerProfileReminder() {
+    const banner = document.getElementById('workerProfileReminder');
+    if (!banner) return;
+    const due = workerProfileReviewDue(readWorkerProfileReviewState());
+    banner.hidden = !due || !(state.workers || []).length;
+  }
+
+  function pushWorkerProfileReviewNotification(force) {
+    const N = notifyApi();
+    if (!N?.notifyJob) return;
+    const review = readWorkerProfileReviewState();
+    if (!force && !workerProfileReviewDue(review)) return;
+    const lastPushed = Date.parse(review.lastNotifiedAt || '');
+    if (!force && Number.isFinite(lastPushed) && (Date.now() - lastPushed) < WORKER_PROFILE_SNOOZE_DAYS * 86400000) return;
+    N.notifyJob(
+      'agency',
+      resolveAgencyRecipientId(),
+      'Review worker profiles',
+      'Please review and update your workers’ skills, contact details, experience, and status so matching uses current data.',
+      'worker-profile-review'
+    );
+    writeWorkerProfileReviewState({
+      ...review,
+      lastNotifiedAt: new Date().toISOString(),
+    });
+  }
+
+  function markWorkerProfilesReviewed() {
+    const review = readWorkerProfileReviewState();
+    writeWorkerProfileReviewState({
+      ...review,
+      lastReviewedAt: new Date().toISOString(),
+      snoozeUntil: null,
+    });
+    paintWorkerProfileReminder();
+    successPopup('Profiles marked reviewed', 'Thanks. FarmEZ will remind you again in about two weeks so matching stays accurate.');
+  }
+
+  function snoozeWorkerProfileReminder() {
+    const review = readWorkerProfileReviewState();
+    const until = new Date(Date.now() + WORKER_PROFILE_SNOOZE_DAYS * 86400000).toISOString();
+    writeWorkerProfileReviewState({
+      ...review,
+      snoozeUntil: until,
+    });
+    paintWorkerProfileReminder();
+  }
+
   function renderWorkerPool() {
     mountTabFilters();
     const tbody = document.getElementById('workerPoolBody');
@@ -3112,6 +3378,9 @@
       if (!worker.deployment.startDate && span.startDate) worker.deployment.startDate = span.startDate;
       if (!worker.deployment.endDate && span.endDate) worker.deployment.endDate = span.endDate;
     });
+    paintWorkerPoolStats(state.workers);
+    paintWorkerProfileReminder();
+    pushWorkerProfileReviewNotification(false);
     let rows = state.workers.slice();
     if (state.workerStatusFilter && state.workerStatusFilter !== 'all') {
       rows = rows.filter((w) => workerStatusBucket(w) === state.workerStatusFilter);
@@ -3220,13 +3489,17 @@
 
   function openUploadContractPicker() {
     if (!isAgencyVerified()) return Swal.fire('Limited', 'Upload contracts after verification.', 'info');
-    const targets = contractUploadTargets();
+    const Flow = flowApi();
+    const targets = (state.requests || []).filter((r) => {
+      const flow = resolveRequestFlow(r.flowId || r.id, false);
+      return flow && Flow?.contractUploadAllowed?.(flow);
+    });
     if (!targets.length) {
-      return Swal.fire('No confirmed clients', 'A client must confirm your offer before you can upload a contract.', 'info');
+      return Swal.fire('No jobs yet', 'Approve a client request first. After face-to-face signing, upload the signed scan here.', 'info');
     }
     if (targets.length === 1) return promptUploadContract(targets[0].flowId || targets[0].id);
     Swal.fire({
-      title: 'Choose a confirmed client',
+      title: 'Choose a job',
       html: `<div style="display:flex;flex-direction:column;gap:8px;">${targets.map((r) => `<button type="button" class="swal-action-btn" data-flow="${escapeHtml(r.flowId || r.id)}" style="padding:10px 12px;border:1px solid #d7ebda;border-radius:8px;background:#f4faf5;cursor:pointer;text-align:left;">${escapeHtml(r.clientName)} — ${escapeHtml(r.jobTitle)}</button>`).join('')}</div>`,
       showConfirmButton: false,
       showCloseButton: true,
@@ -3258,13 +3531,11 @@
         <td><strong>With ${escapeHtml(c.clientName || 'Client')}</strong></td><td>${escapeHtml(c.jobTitle)}</td>
         <td>${c.fileName ? `<i class="fas fa-file-pdf"></i> ${escapeHtml(c.fileName)}` : '—'}</td>
         <td><span class="status-badge ${statusClass(c.status)}">${escapeHtml(c.status)}</span></td>
-        <td>${escapeHtml(eSignSummary(c.eSign))}</td>
+        <td>${escapeHtml(contractUploadPartyLabel(c))}</td>
         <td>${formatDate(c.uploadedDate)}</td>
         <td>
           ${c.fileName ? contractIcon('view-contract', 'fa-eye', 'View', `data-id="${c.id}"`) : ''}
-          ${!c.eSign?.agency?.name && c.fileName ? contractIcon('esign-contract', 'fa-file-signature', 'E-sign', `data-id="${escapeHtml(c.flowId || c.id)}"`, 'btn-primary-sm') : ''}
-          ${['Pending Upload', 'Revision Requested', 'Pending Client Review'].includes(c.status) ? contractIcon('upload-contract-row', c.status === 'Pending Upload' ? 'fa-upload' : 'fa-sync-alt', c.status === 'Pending Upload' ? 'Upload' : 'Replace', `data-id="${escapeHtml(c.flowId || c.id)}" ${!isAgencyVerified() ? 'disabled' : ''}`) : ''}
-          ${c.status === 'Sent to Client' || c.status === 'Pending Client Review' ? contractIcon('resend-contract', 'fa-paper-plane', 'Resend', `data-id="${c.id}"`) : ''}
+          ${contractIcon('upload-contract-row', c.fileName ? 'fa-sync-alt' : 'fa-upload', c.fileName ? 'Replace scan' : 'Upload scan', `data-id="${escapeHtml(c.flowId || c.id)}" ${!isAgencyVerified() ? 'disabled' : ''}`)}
           ${isInactiveContract(c) ? '' : contractIcon('extend-contract', 'fa-calendar-plus', 'Extend contract', `data-id="${escapeHtml(c.flowId || c.id)}"`)}
           ${['Ended', 'Ended by Parties'].includes(c.status) ? '' : contractIcon('end-arrangement', 'fa-ban', 'End arrangement', `data-id="${escapeHtml(c.flowId || c.id)}"`)}
         </td>
@@ -3273,10 +3544,10 @@
   }
 
   function paymentStatusLabel(status) {
-    if (status === 'paid') return 'Receipt issued';
-    if (status === 'confirmed') return 'Payment confirmed';
-    if (status === 'awaiting_agency') return 'Awaiting confirmation';
-    if (status === 'summary') return 'Awaiting payment';
+    if (status === 'paid') return 'Verified & released';
+    if (status === 'confirmed') return 'Verified';
+    if (status === 'awaiting_agency') return 'Proof submitted — verify';
+    if (status === 'summary') return 'Awaiting client payment';
     return 'Awaiting farm owner';
   }
 
@@ -3288,31 +3559,94 @@
     body.innerHTML = flows.length
       ? flows.map((flow) => {
         const settlement = flow.settlement;
+        const agencyNet = settlement.agencyNet ?? settlement.wages ?? 0;
         return `<tr>
           <td>${formatDateTime(settlement.paidAt || settlement.ownerConfirmedAt)}</td>
           <td>${escapeHtml(flow.jobTitle || 'Job')}</td>
           <td>${escapeHtml(flow.clientName || 'Client')}</td>
           <td>₱${Number(settlement.total || 0).toLocaleString('en-PH')}</td>
+          <td>₱${Number(agencyNet).toLocaleString('en-PH')}</td>
           <td>${escapeHtml(settlement.methodLabel || '—')}</td>
-          <td>${escapeHtml(paymentStatusLabel(settlement.status))}</td>
+          <td><span class="status-badge">${escapeHtml(paymentStatusLabel(settlement.status))}</span></td>
           <td>${escapeHtml(settlement.receipt?.id || '—')}</td>
         </tr>`;
       }).join('')
-      : '<tr><td colspan="7" class="empty-cell">No payment transactions yet.</td></tr>';
+      : '<tr><td colspan="8" class="empty-cell">No payment transactions yet.</td></tr>';
   }
 
   function receiptHtml(flow) {
     const settlement = flow?.settlement || {};
     const receipt = settlement.receipt || {};
+    const agencyNet = settlement.agencyNet ?? settlement.wages ?? 0;
+    const platformShare = settlement.platformShare ?? settlement.fee ?? 0;
+    const proof = settlement.proof?.fileData && String(settlement.proof.fileData).startsWith('data:image/')
+      ? `<img src="${settlement.proof.fileData}" alt="Proof" style="max-width:100%;max-height:180px;border-radius:8px;margin-top:8px;">`
+      : (settlement.proof?.fileName ? `<p style="margin:8px 0 0;font-size:13px;">Proof: ${escapeHtml(settlement.proof.fileName)}</p>` : '');
     return `<div style="text-align:left;font-size:14px;line-height:1.7;">
       <p style="margin:0 0 8px;"><strong>${escapeHtml(receipt.id || 'Receipt')}</strong></p>
       <p style="margin:0;">${escapeHtml(flow.jobTitle || 'Job')}</p>
-      <p style="margin:0;">${escapeHtml(flow.clientName || 'Farm owner')} paid ${escapeHtml(flow.agencyName || 'the agency')}</p>
-      <p style="margin:8px 0 0;">Wages ${escapeHtml(`₱${Number(settlement.wages || 0).toLocaleString('en-PH')}`)}</p>
-      <p style="margin:0;">Fee ${escapeHtml(`₱${Number(settlement.fee || 0).toLocaleString('en-PH')}`)}</p>
-      <p style="margin:0;">Total <strong>${escapeHtml(`₱${Number(settlement.total || 0).toLocaleString('en-PH')}`)}</strong></p>
+      <p style="margin:0;">${escapeHtml(flow.clientName || 'Farm owner')} → FarmEZ → ${escapeHtml(flow.agencyName || 'agency')}</p>
+      <p style="margin:8px 0 0;">Total received by FarmEZ <strong>₱${Number(settlement.total || 0).toLocaleString('en-PH')}</strong></p>
+      <p style="margin:0;">FarmEZ fee (kept) ₱${Number(platformShare).toLocaleString('en-PH')}</p>
+      <p style="margin:0;">Agency share (released) <strong>₱${Number(agencyNet).toLocaleString('en-PH')}</strong></p>
       <p style="margin:8px 0 0;">Method ${escapeHtml(settlement.methodLabel || '—')}</p>
+      <p style="margin:0;">Reference ${escapeHtml(settlement.transactionRef || receipt.transactionRef || '—')}</p>
+      ${proof}
     </div>`;
+  }
+
+  function openVerifyPayment(flowId) {
+    const Flow = flowApi();
+    const flow = resolveRequestFlow(flowId, true);
+    if (!flow || !Flow) return Swal.fire('Error', 'Could not find this request.', 'warning');
+    const settlement = flow.settlement;
+    if (!settlement || settlement.status !== 'awaiting_agency') {
+      return Swal.fire('Not ready', 'The farm owner has not submitted payment proof yet.', 'info');
+    }
+    const agencyNet = settlement.agencyNet ?? settlement.wages ?? 0;
+    const platformShare = settlement.platformShare ?? settlement.fee ?? 0;
+    const proof = settlement.proof?.fileData && String(settlement.proof.fileData).startsWith('data:image/')
+      ? `<img src="${settlement.proof.fileData}" alt="Proof" style="max-width:100%;max-height:220px;border-radius:8px;margin-top:8px;">`
+      : (settlement.proof?.fileName
+        ? `<p style="text-align:left;font-size:13px;">Proof file: ${escapeHtml(settlement.proof.fileName)}</p>`
+        : '<p style="text-align:left;color:#b45309;">No image attached — check the reference number carefully.</p>');
+    Swal.fire({
+      title: 'Verify & release payment',
+      html: `<div style="text-align:left;font-size:14px;line-height:1.6;">
+        <p><strong>${escapeHtml(flow.jobTitle || 'Job')}</strong> · ${escapeHtml(flow.clientName || 'Client')}</p>
+        <p style="margin:8px 0 0;">Client paid <strong>₱${Number(settlement.total || 0).toLocaleString('en-PH')}</strong> to FarmEZ (${escapeHtml(settlement.methodLabel || '—')})</p>
+        <p style="margin:0;">Reference: <strong>${escapeHtml(settlement.transactionRef || '—')}</strong></p>
+        ${settlement.payerName ? `<p style="margin:0;">Payer: ${escapeHtml(settlement.payerName)}</p>` : ''}
+        ${settlement.notes ? `<p style="margin:0;">Notes: ${escapeHtml(settlement.notes)}</p>` : ''}
+        ${proof}
+        <hr style="border:none;border-top:1px solid #e8f0e4;margin:12px 0;">
+        <p style="margin:0;"><strong>Who does what</strong></p>
+        <p style="margin:4px 0 0;font-size:13px;">• Client: paid outside the app and uploaded proof<br>
+        • You (agency): verify this proof once<br>
+        • FarmEZ: keeps ₱${Number(platformShare).toLocaleString('en-PH')} fee<br>
+        • You receive: ₱${Number(agencyNet).toLocaleString('en-PH')} wages released</p>
+      </div>`,
+      showCancelButton: true,
+      confirmButtonText: 'Verify & release',
+      confirmButtonColor: '#1f7b3e',
+      width: 480,
+    }).then((res) => {
+      if (!res.isConfirmed) return;
+      try {
+        if (typeof Flow.verifyAndReleasePayment === 'function') Flow.verifyAndReleasePayment(flow);
+        else {
+          Flow.confirmAgencyPayment(flow);
+          Flow.issueReceipt(flow);
+        }
+        syncRequestsFromFlow();
+        persistAll();
+        renderAll();
+        if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
+        Swal.fire({ title: 'Payment released', html: receiptHtml(flow), confirmButtonColor: '#1f7b3e' });
+      } catch (err) {
+        Swal.fire('Could not verify', err.message || 'Try again.', 'warning');
+      }
+    });
   }
 
   function askDeleteMessage(flowId) {
@@ -3504,6 +3838,77 @@
     return !closed.includes(flow.flowStatus);
   }
 
+  function collectWorkerLogEntries(worker) {
+    const logs = []
+      .concat(Array.isArray(worker?.deployment?.dailyLog) ? worker.deployment.dailyLog : [])
+      .concat(Array.isArray(worker?.dailyLog) ? worker.dailyLog : []);
+    return logs.filter((entry) => entry && entry.date);
+  }
+
+  function agencyStoredRatings() {
+    try {
+      const all = JSON.parse(localStorage.getItem('farmez_agency_ratings') || '{}') || {};
+      const id = String(getAgencyId() || '');
+      const byId = Array.isArray(all[id]) ? all[id] : [];
+      const byName = Object.values(all).flat().filter((row) => row && String(row.agencyName || '') === String(getAgencyDisplayName()));
+      const merged = byId.concat(byName);
+      const seen = new Set();
+      return merged.filter((row) => {
+        const key = `${row.ratedAt || ''}|${row.score}|${row.jobId || ''}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function computeWorkforceAnalytics(range) {
+    const Range = window.FarmEZAnalyticsRange;
+    const inR = (iso) => (!Range || !range || range.preset === 'all' ? true : Range.inRange(iso, range));
+    let present = 0;
+    let absent = 0;
+    let late = 0;
+    const rankings = [];
+    (state.workers || []).forEach((worker) => {
+      const logs = collectWorkerLogEntries(worker).filter((entry) => inR(entry.date || entry.at));
+      let workerPresent = 0;
+      let workerAbsent = 0;
+      let workerLate = 0;
+      let progressSum = 0;
+      logs.forEach((entry) => {
+        const mark = String(entry.attendance || '').toLowerCase();
+        if (mark === 'present') { present += 1; workerPresent += 1; }
+        else if (mark === 'absent') { absent += 1; workerAbsent += 1; }
+        else if (mark === 'late') { late += 1; workerLate += 1; }
+        progressSum += Number(entry.dayShare != null ? entry.dayShare : entry.progress) || 0;
+      });
+      const days = workerPresent + workerAbsent + workerLate;
+      const avgProgress = logs.length ? Math.round(progressSum / logs.length) : Math.round(Number(worker.deployment?.progress) || 0);
+      const attendanceRate = days ? Math.round((workerPresent / days) * 100) : null;
+      rankings.push({
+        id: worker.id,
+        name: worker.fullName || worker.id,
+        status: workerStatusBucket(worker),
+        avgProgress,
+        attendanceRate,
+        logDays: days,
+        skills: (worker.skills || []).slice(0, 2).join(', '),
+      });
+    });
+    const marked = present + absent + late;
+    rankings.sort((a, b) => (b.avgProgress - a.avgProgress) || String(a.name).localeCompare(String(b.name)));
+    return {
+      present,
+      absent,
+      late,
+      marked,
+      attendanceRate: marked ? Math.round((present / marked) * 100) : null,
+      rankings,
+    };
+  }
+
   function renderAnalytics() {
     const Range = window.FarmEZAnalyticsRange;
     const preset = document.getElementById('anRangePreset')?.value || 'all';
@@ -3513,16 +3918,23 @@
     const prior = range && Range ? Range.previousRange(range) : null;
     const inR = (iso, r) => (!Range || !r ? true : Range.inRange(iso, r));
 
-    const reqs = state.requests.filter((r) => inR(r.dateReceived || r.startDate, range));
-    const prevReqs = prior ? state.requests.filter((r) => inR(r.dateReceived || r.startDate, prior)) : [];
-    const accepted = reqs.filter((r) => ['Accepted', 'In Progress', 'Active', 'Completed', 'Agreement Confirmed', 'Workers Deployed', 'Job In Progress'].includes(r.status) || /progress|accepted|confirmed|deployed/i.test(r.status || '')).length;
+    const reqs = state.requests.filter((r) => inR(r.dateReceived || r.receivedAt || r.startDate, range));
+    const prevReqs = prior ? state.requests.filter((r) => inR(r.dateReceived || r.receivedAt || r.startDate, prior)) : [];
+    const accepted = reqs.filter((r) => ['Accepted', 'In Progress', 'Active', 'Completed', 'Agreement Confirmed', 'Workers Deployed', 'Job In Progress'].includes(r.status) || /progress|accepted|confirmed|deployed|approved/i.test(r.status || '')).length;
     const declined = reqs.filter((r) => /declin|reject|ended/i.test(r.status || '')).length;
     const completed = reqs.filter((r) => /completed/i.test(r.status || '')).length;
-    const available = state.workers.filter((w) => w.status === 'Available').length;
-    const assigned = state.workers.filter((w) => w.status === 'Assigned' || w.status === 'Deployed').length;
+    const available = state.workers.filter((w) => workerStatusBucket(w) === 'Available').length;
+    const assigned = state.workers.filter((w) => workerStatusBucket(w) === 'Deployed').length;
     const skillCounts = {};
     reqs.forEach((r) => (r.skills || [r.workType]).forEach((s) => { if (s) skillCounts[s] = (skillCounts[s] || 0) + 1; }));
-    const topService = Object.entries(skillCounts).sort((a, b) => b[1] - a[1])[0]?.[0] || '—';
+    const topSkillEntry = Object.entries(skillCounts).sort((a, b) => b[1] - a[1])[0];
+    const topService = topSkillEntry?.[0] || '—';
+    const workforce = computeWorkforceAnalytics(range);
+    const ratings = agencyStoredRatings().filter((row) => !range || range.preset === 'all' || inR(row.ratedAt, range));
+    const avgRating = ratings.length
+      ? (ratings.reduce((sum, row) => sum + (Number(row.score) || 0), 0) / ratings.length)
+      : null;
+
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
     const rangeLabel = !range || preset === 'all' ? 'All time' : (preset === 'custom' ? `${range.fromYmd} to ${range.toYmd}` : (document.getElementById('anRangePreset')?.selectedOptions?.[0]?.text || 'Selected range'));
     set('anRangeCaption', rangeLabel);
@@ -3532,19 +3944,80 @@
     set('anWorkersAvail', available);
     set('anWorkersAssigned', assigned);
     set('anTopService', topService);
-    set('anResponseTime', reqs.length ? '—' : 'No jobs in range');
-    set('anClientRating', reqs.length ? '—' : 'No ratings yet');
-    set('anTotalRequestsSub', Range && preset !== 'all' ? Range.percentDelta(reqs.length, prevReqs.length) : 'Incoming client job requests in this range');
-    set('anAcceptedDeclinedSub', 'Accepted vs declined/ended requests');
-    set('anCompletedSub', 'Jobs marked completed in this range');
-    set('anWorkersSub', 'Current pool snapshot (not filtered by date)');
-    set('anTopServiceSub', 'Most common labor service on requests in this range');
+    set('anAttendanceRate', workforce.attendanceRate != null ? `${workforce.attendanceRate}%` : 'No logs yet');
+    set('anClientRating', avgRating != null ? avgRating.toFixed(1) : 'No ratings yet');
+    set('anTotalRequestsSub', Range && preset !== 'all' ? Range.percentDelta(reqs.length, prevReqs.length) : 'Measured: requests with received/start date in this range');
+    set('anAcceptedDeclinedSub', `Measured: ${accepted} accepted/active vs ${declined} declined/ended`);
+    set('anCompletedSub', 'Measured: requests whose status includes completed');
+    set('anWorkersSub', `Measured: current statuses — ${available} available, ${assigned} deployed of ${state.workers.length} workers`);
+    set('anTopServiceSub', topSkillEntry ? `Measured: “${topService}” on ${topSkillEntry[1]} of ${reqs.length} ranged requests` : 'Measured: skill/work-type tags on ranged requests');
+    set('anAttendanceSub', workforce.marked
+      ? `Measured: ${workforce.present} present · ${workforce.absent} absent · ${workforce.late} late (${workforce.marked} marks)`
+      : 'Measured: present ÷ (present + absent + late) from worker daily logs');
+    set('anClientRatingSub', avgRating != null
+      ? `Measured: mean of ${ratings.length} stored client rating(s)`
+      : 'Measured: mean score from farmez_agency_ratings for this agency');
+
     const breakdown = document.getElementById('anContractBreakdown');
     if (breakdown) {
       const counts = {};
       const contracts = range ? state.contracts.filter((c) => inR(c.uploadedDate, range)) : state.contracts;
       contracts.forEach((c) => { counts[c.status] = (counts[c.status] || 0) + 1; });
       breakdown.innerHTML = Object.entries(counts).map(([s, n]) => `<div class="an-row"><span>${escapeHtml(s)}</span><strong>${n}</strong></div>`).join('') || '<div class="an-row"><span>No contracts in range</span><strong>0</strong></div>';
+    }
+
+    const rankEl = document.getElementById('anWorkerRankings');
+    if (rankEl) {
+      const top = workforce.rankings.filter((row) => row.logDays > 0 || row.avgProgress > 0).slice(0, 8);
+      rankEl.innerHTML = top.length
+        ? top.map((row, index) => `<div class="an-row"><span>${index + 1}. ${escapeHtml(row.name)}${row.skills ? ` <em style="font-style:normal;color:#6f9a7c;">· ${escapeHtml(row.skills)}</em>` : ''}</span><strong>${row.avgProgress}% avg · ${row.attendanceRate != null ? `${row.attendanceRate}% att.` : 'n/a'}</strong></div>`).join('')
+        : '<div class="an-row"><span>No attendance/progress logs yet</span><strong>0</strong></div>';
+    }
+
+    const mixEl = document.getElementById('anAttendanceMix');
+    if (mixEl) {
+      mixEl.innerHTML = workforce.marked
+        ? `
+          <div class="an-row"><span>Present</span><strong>${workforce.present}</strong></div>
+          <div class="an-row"><span>Absent</span><strong>${workforce.absent}</strong></div>
+          <div class="an-row"><span>Late</span><strong>${workforce.late}</strong></div>`
+        : '<div class="an-row"><span>No attendance marks in worker daily logs</span><strong>0</strong></div>';
+    }
+
+    const insights = [];
+    if (!reqs.length) insights.push('No client requests fall in this period — widen the range or wait for new job requests.');
+    else {
+      const acceptRate = Math.round((accepted / reqs.length) * 100);
+      insights.push(`${reqs.length} client request(s) in range; ${acceptRate}% are accepted/active and ${declined} were declined/ended.`);
+      if (topSkillEntry) insights.push(`Most requested labor skill/service is “${topService}” (${topSkillEntry[1]} request tag${topSkillEntry[1] === 1 ? '' : 's'}).`);
+    }
+    if (state.workers.length) {
+      insights.push(`Workforce pool: ${state.workers.length} workers — ${available} available for new jobs, ${assigned} currently deployed.`);
+    } else {
+      insights.push('No workers in the pool yet — add profiles so rankings and attendance analytics can run.');
+    }
+    if (workforce.attendanceRate != null) {
+      const weak = workforce.rankings.filter((row) => row.attendanceRate != null && row.attendanceRate < 80 && row.logDays >= 3);
+      insights.push(`Overall attendance rate is ${workforce.attendanceRate}% from ${workforce.marked} logged day-marks.${weak.length ? ` ${weak.length} worker(s) are under 80% attendance.` : ''}`);
+    } else {
+      insights.push('Attendance analytics need daily present/absent/late marks on deployed workers.');
+    }
+    const topPerformer = workforce.rankings.find((row) => row.avgProgress > 0);
+    if (topPerformer) insights.push(`Highest logged daily progress: ${topPerformer.name} at about ${topPerformer.avgProgress}% average day-share.`);
+    if (avgRating != null) insights.push(`Clients rated this agency ${avgRating.toFixed(1)} / 5 across ${ratings.length} stored rating(s).`);
+    else insights.push('No client ratings stored yet for this agency — ratings appear after completed jobs are rated.');
+    if (!state.contracts.length) insights.push('Contract vault is empty — signed-scan uploads will show in Contracts by Status.');
+
+    const insightList = document.getElementById('anInsightList');
+    if (insightList) {
+      insightList.innerHTML = insights.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
+    }
+    const coverage = document.getElementById('anDataCoverageNote');
+    if (coverage) {
+      const demoCount = (state.workers || []).filter((w) => String(w.id || '').startsWith('DEMO-W-')).length;
+      coverage.textContent = demoCount
+        ? `Data coverage: ${demoCount} demo workforce records are included so rankings/attendance/performance have enough sample history. Replace with live workers anytime.`
+        : `Data coverage: ${state.workers.length} workers · ${reqs.length} ranged requests · ${ratings.length} ratings · ${workforce.marked} attendance marks.`;
     }
   }
 
@@ -3562,6 +4035,8 @@
     setVal('rateMax', p.rateMax);
     setVal('agencyDescription', p.description);
     setVal('specializations', p.specializations);
+    setVal('officeAddress', p.officeAddress);
+    setVal('payoutNotes', p.payoutNotes);
     const vs = document.getElementById('verifStatusDisplay');
     if (vs) {
       const label = getVerificationLabel();
@@ -3576,7 +4051,7 @@
 
   function setAgencyProfileEditing(editing) {
     state.profileEditing = !!editing;
-    ['agencyName', 'repName', 'agencyPhone', 'agencyEmail', 'locationPicker', 'yearsService', 'providerTransactions', 'rateMin', 'rateMax', 'specializations', 'agencyDescription'].forEach((id) => {
+    ['agencyName', 'repName', 'agencyPhone', 'agencyEmail', 'locationPicker', 'yearsService', 'providerTransactions', 'rateMin', 'rateMax', 'specializations', 'agencyDescription', 'officeAddress', 'payoutNotes'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.disabled = !state.profileEditing;
     });
@@ -3618,6 +4093,8 @@
       profileSaved: true,
       description: document.getElementById('agencyDescription')?.value,
       specializations: document.getElementById('specializations')?.value,
+      officeAddress: document.getElementById('officeAddress')?.value?.trim() || '',
+      payoutNotes: document.getElementById('payoutNotes')?.value?.trim() || '',
     };
     persistAll();
     setAgencyProfileEditing(false);
@@ -3852,45 +4329,8 @@
     }
   }
 
-  function promptAgencyEsign(flowId) {
-    const Flow = flowApi();
-    const flow = resolveRequestFlow(flowId, true);
-    if (!flow || !Flow) return Swal.fire('No agreement', 'Upload a contract first.', 'info');
-    if (!flow.contract) return Swal.fire('No agreement', 'Upload a contract first.', 'info');
-    if (flow.contract.eSign?.agency?.name) {
-      return Swal.fire('Already signed', `This agency already e-signed as ${flow.contract.eSign.agency.name}.`, 'info');
-    }
-    Swal.fire({
-      title: 'E-sign this agreement',
-      html: `<p style="text-align:left;font-size:13px;">Type the representative’s full name. This is the agency e-signature on the uploaded agreement.</p>
-        <input id="swalSigner" class="swal2-input" placeholder="Full name" value="${escapeHtml(state.profile.repName || '')}">`,
-      showCancelButton: true,
-      confirmButtonText: 'E-sign',
-      confirmButtonColor: '#1f7b3e',
-      preConfirm: () => {
-        const signerName = document.getElementById('swalSigner')?.value?.trim();
-        if (!signerName) {
-          Swal.showValidationMessage('Enter the signer’s full name');
-          return false;
-        }
-        return signerName;
-      },
-    }).then((res) => {
-      if (!res.isConfirmed) return;
-      try {
-        Flow.signContract(flow, { party: 'agency', signerName: res.value });
-        Flow.finalizeIfFullySigned?.(flow);
-        syncRequestsFromFlow();
-        persistAll();
-        renderAll();
-        successPopup(
-          Flow.bothPartiesSigned(flow) ? 'Agreement in place' : 'Signed',
-          Flow.bothPartiesSigned(flow) ? 'Both parties have e-signed this agreement.' : 'Agency e-signature is on file. Waiting for the client.'
-        );
-      } catch (err) {
-        Swal.fire('Could not sign', err.message || 'Try again.', 'error');
-      }
-    });
+  function promptAgencyEsign() {
+    return Swal.fire('Face-to-face only', 'E-sign is disabled. Sign with the client in person, then upload a photo or PDF of the signed contract in Contract Vault.', 'info');
   }
 
   const WORKER_IMPORT_FIELDS = [
@@ -4418,6 +4858,29 @@
     return placeNameCache[key] || '';
   }
 
+  function farmSitesOf(record) {
+    const list = record?.farmSites || record?.farm_sites || [];
+    return Array.isArray(list) ? list : [];
+  }
+
+  function farmsLocationHtml(record) {
+    const sites = farmSitesOf(record);
+    if (sites.length > 1) {
+      return sites.map((site) => {
+        const workers = Number(site.workersNeeded) || 0;
+        return `<div style="margin-bottom:4px;"><strong>${escapeHtml(site.name || 'Farm')}</strong> — ${escapeHtml(site.location || '—')} · ${workers} worker${workers === 1 ? '' : 's'}</div>`;
+      }).join('');
+    }
+    if (sites.length === 1 && sites[0].location) {
+      const workers = Number(sites[0].workersNeeded) || 0;
+      const label = sites[0].name && sites[0].name !== 'Primary farm'
+        ? `<strong>${escapeHtml(sites[0].name)}</strong> — ${escapeHtml(sites[0].location)}`
+        : escapeHtml(sites[0].location);
+      return `${label}${workers ? ` · ${workers} worker${workers === 1 ? '' : 's'}` : ''}`;
+    }
+    return locationHtml(record);
+  }
+
   function locationHtml(record) {
     const text = String(record?.location || '').trim();
     const coords = coordsFromRecord(record);
@@ -4559,14 +5022,8 @@
       || flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS
       || flow.flowStatus === Flow.FLOW.JOB_COMPLETED);
     if (deployed) return;
-    const clientAgreed = !!flow.contract?.eSign?.client?.name || flow.flowStatus === Flow.FLOW.AGREEMENT_CONFIRMED
-      || flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS
-      || flow.flowStatus === Flow.FLOW.WORKERS_DEPLOYED;
-    if (!clientAgreed) {
-      if (flow.flowStatus === Flow.FLOW.OFFER_CONFIRMED || flow.flowStatus === Flow.FLOW.WORKERS_CONFIRMED) {
-        return Swal.fire('Release the contract', 'The client confirmed. Release the contract, then deploy after they agree.', 'info');
-      }
-      return Swal.fire('Not ready', 'Deploy workers after the client agrees to the contract.', 'info');
+    if (!agencyCanDeployFlow(flow) && flow.flowStatus !== Flow.FLOW.JOB_IN_PROGRESS && flow.flowStatus !== Flow.FLOW.WORKERS_DEPLOYED) {
+      return Swal.fire('Not ready', 'Approve this request first, then deploy matched workers. Sign contracts face to face and upload the scan in Contract Vault.', 'info');
     }
     openDeployModal(flow.id);
   }
@@ -4579,11 +5036,8 @@
       || flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS
       || flow.flowStatus === Flow.FLOW.JOB_COMPLETED);
     if (deployed) return Swal.fire('Already deployed', 'Workers are already on this job.', 'info');
-    const clientAgreed = !!flow.contract?.eSign?.client?.name || flow.flowStatus === Flow.FLOW.AGREEMENT_CONFIRMED
-      || flow.flowStatus === Flow.FLOW.JOB_IN_PROGRESS
-      || flow.flowStatus === Flow.FLOW.WORKERS_DEPLOYED;
-    if (!clientAgreed) {
-      return Swal.fire('Not ready', 'Chat with the client and release the contract first. Deploy after they sign it. The signed agreement shows in Contract Vault.', 'info');
+    if (!agencyCanDeployFlow(flow)) {
+      return Swal.fire('Not ready', 'Approve this request first. Then select matched workers and press Deploy. Contracts are signed face to face and uploaded in Contract Vault.', 'info');
     }
     const ids = [...document.querySelectorAll('#requestMatchCrew .match-worker-check:checked')].map((box) => box.value);
     if (!ids.length) return Swal.fire('Select workers', 'Check the workers to deploy, or press All.', 'warning');
@@ -4626,10 +5080,10 @@
     const N = notifyApi();
     const clientId = resolveClientRecipientId(flow);
       if (N) {
-      N.notifyMatch('client', clientId, 'Request approved', `${getAgencyDisplayName()} approved your job "${flow.jobTitle}". Confirm them so the contract can be released.`, flow.jobId);
-      N.notifyJob('agency', resolveAgencyRecipientId(), 'Request approved', `You approved "${flow.jobTitle}". Wait for the client to confirm, then release the contract.`, flow.jobId);
+      N.notifyMatch('client', clientId, 'Request approved', `${getAgencyDisplayName()} approved your job "${flow.jobTitle}". Confirm them so they can deploy workers. Sign paperwork face to face, then upload the signed scan in Contract Vault.`, flow.jobId);
+      N.notifyJob('agency', resolveAgencyRecipientId(), 'Request approved', `You approved "${flow.jobTitle}". After the client confirms, deploy workers. Upload the signed contract scan in Contract Vault.`, flow.jobId);
     }
-    successPopup('Approved', 'Request approved. The client confirms next. Release the contract after that, and deploy workers after they agree.');
+    successPopup('Approved', 'Request approved. After the client confirms, deploy matched workers. Sign contracts face to face and upload the scan in Contract Vault.');
   }
 
   function promptAgencyEndArrangement(flowId) {
@@ -4830,34 +5284,8 @@
         }
         return;
       }
-      if (action === 'confirm-payment') {
-        const flow = resolveRequestFlow(id, true);
-        const Flow = flowApi();
-        if (!flow || !Flow?.confirmAgencyPayment) return;
-        try {
-          Flow.confirmAgencyPayment(flow);
-          syncRequestsFromFlow();
-          renderAll();
-          if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
-          successPopup('Payment confirmed', 'Generate the receipt to save it on this transaction.');
-        } catch (err) {
-          Swal.fire('Not yet', err.message || 'The farm owner has not paid yet.', 'info');
-        }
-        return;
-      }
-      if (action === 'issue-receipt') {
-        const flow = resolveRequestFlow(id, true);
-        const Flow = flowApi();
-        if (!flow || !Flow?.issueReceipt) return;
-        try {
-          Flow.issueReceipt(flow);
-          syncRequestsFromFlow();
-          renderAll();
-          if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
-          Swal.fire({ title: 'Receipt issued', html: receiptHtml(flow), confirmButtonColor: '#1f7b3e' });
-        } catch (err) {
-          Swal.fire('Not yet', err.message || 'Confirm the payment first.', 'info');
-        }
+      if (action === 'confirm-payment' || action === 'issue-receipt') {
+        openVerifyPayment(id);
         return;
       }
       if (action === 'view-receipt') {
@@ -4939,7 +5367,7 @@
         Swal.fire('Archived', 'Record archived for your history.', 'info');
       }
       if (action === 'esign-contract') {
-        promptAgencyEsign(id);
+        promptAgencyEsign();
       }
       if (action === 'extend-contract') promptAgencyExtension(id);
       if (action === 'end-arrangement') {
@@ -5021,9 +5449,9 @@
         if (c && file) {
           const Flow = flowApi();
           Swal.fire({
-            title: 'Agreement Record',
+            title: 'Signed contract scan',
             html: `<p style="text-align:left;">${escapeHtml(c.jobTitle)} — ${escapeHtml(c.clientName)}</p>
-              <p style="text-align:left;font-size:13px;">Status: ${escapeHtml(c.status)}<br>E-sign: ${escapeHtml(eSignSummary(file.eSign || c.eSign))}<br>
+              <p style="text-align:left;font-size:13px;">Status: ${escapeHtml(c.status)}<br>Source: ${escapeHtml(contractUploadPartyLabel(file || c))}<br>
               File: ${escapeHtml(file.fileName || c.fileName || '—')}</p>
               ${file.notes || c.notes ? `<p style="text-align:left;font-size:13px;">Notes: ${escapeHtml(file.notes || c.notes)}</p>` : ''}
               ${Flow?.contractFileHtml ? Flow.contractFileHtml(file) : ''}`,
@@ -5086,6 +5514,8 @@
       document.querySelectorAll('#workerStatusFilters .status-filter').forEach((b) => b.classList.toggle('active', b === btn));
       renderWorkerPool();
     });
+    document.getElementById('workerProfileReminderDone')?.addEventListener('click', markWorkerProfilesReviewed);
+    document.getElementById('workerProfileReminderLater')?.addEventListener('click', snoozeWorkerProfileReminder);
     document.getElementById('contractClientFilters')?.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-contract-scope]');
       if (!btn) return;
@@ -5172,7 +5602,8 @@
         const scope = box.closest('[data-worker-cap]');
         const cap = Number(scope?.dataset.workerCap || 0);
         if (box.classList.contains('deploy-worker-check')) {
-          state.selectedWorkerIds = [...document.querySelectorAll('.deploy-worker-check:checked')].map((c) => c.value);
+          state.selectedWorkerIds = [...document.querySelectorAll('#deployWorkersList .deploy-worker-check:checked, .deploy-worker-check:checked')].map((c) => c.value);
+          updateDeploySelectionCounter(cap || document.getElementById('deployWorkersList')?.dataset.workerCap, state.selectedWorkerIds.length);
         }
         if (cap && box.checked && scope) {
           const checked = [...scope.querySelectorAll('.deploy-worker-check:checked, .match-worker-check:checked')];
@@ -5180,6 +5611,7 @@
             box.checked = false;
             if (box.classList.contains('deploy-worker-check')) {
               state.selectedWorkerIds = state.selectedWorkerIds.filter((id) => id !== box.value);
+              updateDeploySelectionCounter(cap, state.selectedWorkerIds.length);
             }
             Swal.fire('Worker limit', `You can only select ${cap} ${cap === 1 ? 'worker' : 'workers'} for this request.`, 'info');
           }
@@ -5331,13 +5763,28 @@
     });
   }
 
-  function getMonthlyRequestCounts(months = 6) {
+  function getMonthlyRequestCounts(months = 12) {
     const labels = [];
     const data = [];
     const now = new Date();
-    for (let i = months - 1; i >= 0; i -= 1) {
+    let span = Number(months);
+    if (!Number.isFinite(span) || span <= 0 || String(months).toLowerCase() === 'all') {
+      const earliest = (state.requests || []).reduce((min, r) => {
+        const dt = new Date(r.dateNeeded || r.startDate || r.updatedAt || '');
+        if (Number.isNaN(dt.getTime())) return min;
+        return !min || dt < min ? dt : min;
+      }, null);
+      if (!earliest) span = 12;
+      else {
+        span = Math.max(1, (now.getFullYear() - earliest.getFullYear()) * 12 + (now.getMonth() - earliest.getMonth()) + 1);
+        span = Math.min(span, 60);
+      }
+    }
+    for (let i = span - 1; i >= 0; i -= 1) {
       const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      labels.push(d.toLocaleDateString(undefined, { month: 'short' }));
+      labels.push(span > 12
+        ? d.toLocaleDateString(undefined, { month: 'short', year: '2-digit' })
+        : d.toLocaleDateString(undefined, { month: 'short' }));
       const y = d.getFullYear();
       const m = d.getMonth();
       data.push(state.requests.filter((r) => {
@@ -5347,11 +5794,44 @@
         return !Number.isNaN(dt.getTime()) && dt.getFullYear() === y && dt.getMonth() === m;
       }).length);
     }
-    return { labels, data };
+    return { labels, data, months: span };
+  }
+
+  function applyRequestLookback(preset) {
+    const key = 'clientRequests';
+    const f = getTabFilter(key);
+    const today = new Date();
+    const toYmd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    let from = '';
+    let to = '';
+    if (preset === '6m') {
+      const start = new Date(today.getFullYear(), today.getMonth() - 5, 1);
+      from = toYmd(start);
+      to = toYmd(today);
+    } else if (preset === '12m') {
+      const start = new Date(today.getFullYear(), today.getMonth() - 11, 1);
+      from = toYmd(start);
+      to = toYmd(today);
+    } else if (preset === '24m') {
+      const start = new Date(today.getFullYear(), today.getMonth() - 23, 1);
+      from = toYmd(start);
+      to = toYmd(today);
+    } else {
+      from = '';
+      to = '';
+    }
+    f.from = from;
+    f.to = to;
+    const fromEl = document.getElementById('clientRequestsFilterDateFrom');
+    const toEl = document.getElementById('clientRequestsFilterDateTo');
+    if (fromEl) fromEl.value = from;
+    if (toEl) toEl.value = to;
+    renderClientRequests();
   }
 
   window.AgencyVerifiedPortal = {
     getMonthlyRequestCounts,
+    applyRequestLookback,
     notificationVisible: agencyNotificationVisible,
     async init() {
       const hideIdle = () => {

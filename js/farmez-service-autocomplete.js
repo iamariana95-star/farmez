@@ -25,11 +25,11 @@
   function mount(container, options) {
     if (!container) return null;
     const opts = options || {};
-    const fixedCatalog = Array.isArray(opts.catalog) ? opts.catalog.map((item) => (
+    let fixedCatalog = Array.isArray(opts.catalog) ? opts.catalog.map((item) => (
       typeof item === 'string' ? { name: item, group: '' } : { name: item.name, group: item.group || '' }
     )) : null;
     const openOnFocus = !!opts.openOnFocus;
-    const allowCustom = opts.allowCustom !== false && !fixedCatalog;
+    let allowCustom = opts.allowCustom !== false && !fixedCatalog;
     let selected = Array.isArray(opts.initial) ? [...opts.initial] : [];
     let catalogEntries = fixedCatalog || (Search().buildCatalogEntries
       ? Search().buildCatalogEntries()
@@ -309,6 +309,18 @@
         selected = Array.isArray(list) ? [...list] : [];
         renderChips();
         notify();
+      },
+      setCatalog: (list, options) => {
+        const next = Array.isArray(list) ? list.map((item) => (
+          typeof item === 'string' ? { name: item, group: '' } : { name: item.name, group: item.group || '' }
+        )) : null;
+        fixedCatalog = next;
+        catalogEntries = next || catalogEntries;
+        allowCustom = options && Object.prototype.hasOwnProperty.call(options, 'allowCustom')
+          ? !!options.allowCustom
+          : (!!next ? false : allowCustom);
+        hideSuggestions();
+        renderChips();
       },
       clear: () => {
         selected = [];

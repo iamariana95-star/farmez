@@ -37,6 +37,12 @@
       from.setDate(from.getDate() - 6);
     } else if (p === 'month') {
       from = new Date(today.getFullYear(), today.getMonth(), 1);
+    } else if (p === '6m') {
+      from = new Date(today.getFullYear(), today.getMonth() - 5, 1);
+    } else if (p === '12m') {
+      from = new Date(today.getFullYear(), today.getMonth() - 11, 1);
+    } else if (p === '24m') {
+      from = new Date(today.getFullYear(), today.getMonth() - 23, 1);
     } else if (p === 'year') {
       from = new Date(today.getFullYear(), 0, 1);
     } else if (p === 'all') {

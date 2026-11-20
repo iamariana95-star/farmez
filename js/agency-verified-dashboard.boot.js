@@ -57,11 +57,33 @@
 
   let analyticsChart = null;
 
+  function selectedTrendMonths() {
+    const raw = document.getElementById('agencyTrendPreset')?.value || '12';
+    if (raw === 'all') return 'all';
+    const n = parseInt(raw, 10);
+    return Number.isFinite(n) && n > 0 ? n : 12;
+  }
+
+  function trendCaptionFor(months) {
+    if (months === 'all' || !Number.isFinite(Number(months))) return 'Incoming requests — all time';
+    return `Incoming requests over the last ${months} months`;
+  }
+
   function getAgencyTrendData() {
+    const months = selectedTrendMonths();
     if (window.AgencyVerifiedPortal?.getMonthlyRequestCounts) {
-      return AgencyVerifiedPortal.getMonthlyRequestCounts();
+      return AgencyVerifiedPortal.getMonthlyRequestCounts(months);
     }
-    return { labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'], data: [0, 0, 0, 0, 0, 0] };
+    return { labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'], data: [0, 0, 0, 0, 0, 0], months: 6 };
+  }
+
+  function refreshAgencyTrendCharts() {
+    const chartData = getAgencyTrendData();
+    const caption = document.getElementById('agencyTrendCaption');
+    if (caption) caption.textContent = trendCaptionFor(selectedTrendMonths());
+    initDashboardChart();
+    initAnalyticsChart();
+    return chartData;
   }
 
   function syncAgencyVerificationDisplay() {
@@ -182,7 +204,7 @@
       '#viewAllRequestsLink',
       '#viewAllAssignmentsLink',
       '#completeProfileLink',
-      '#refreshChartBtn',
+      '#agencyTrendPreset',
       '#quickReviewRequests',
       '#growReviewRequestsBtn',
       '#quickViewAssignments',
@@ -243,8 +265,10 @@
     }
     routeShowView('profile');
   });
-  document.getElementById('refreshChartBtn')?.addEventListener('click', () => {
-    Swal.fire('Trend updated', 'Showing last 6 months of client requests', 'info');
+  document.getElementById('agencyTrendPreset')?.addEventListener('change', () => {
+    const chartData = refreshAgencyTrendCharts();
+    const months = selectedTrendMonths();
+    Swal.fire('Trend updated', trendCaptionFor(months) + (chartData?.labels?.length ? ` (${chartData.labels.length} month buckets).` : '.'), 'info');
   });
   document.getElementById('quickAddWorker')?.addEventListener('click', () => {
     if (featureLock.isLocked) return featureLock.showLockToast?.('Worker Management');

@@ -1,21 +1,23 @@
 /**
  * Shared controller for the FarmEZ forgot-password pages.
  *
- * Three steps on one card:
- *   1. identify  — email or mobile number, plus how to receive the code
- *   2. code      — enter the one-time code
+ * Email only, three steps on one card:
+ *   1. identify  — account email
+ *   2. code      — verification code from that email
  *   3. password  — set the new password
  *
  * Both Forgot_Password_Client.html and Forgot_Password_Agency.html call
  * initForgotPassword() with their role and login page.
  */
-import { isEmail } from "./farmez-reset-verification.js";
 import {
+  completePasswordReset,
+  friendlyResetError,
+  isResetEmail,
   sendResetPasswordEmail,
-  friendlyResetError
-} from "./firebase-password-service.js";
+  verifyResetPasswordCode
+} from "./firebase-password-service.js?v=20261110a";
 
-export function initForgotPassword({ role, loginPage }) {
+export function initForgotPassword({ loginPage }) {
   const el = (id) => document.getElementById(id);
 
   const steps = {
@@ -27,7 +29,6 @@ export function initForgotPassword({ role, loginPage }) {
   const identifyForm = el("identifyForm");
   const identifier = el("identifier");
   const identifierError = el("identifierError");
-  const channelInputs = Array.from(document.querySelectorAll('input[name="channel"]'));
   const sendBtn = el("sendCodeBtn");
 
   const codeForm = el("codeForm");
@@ -40,8 +41,6 @@ export function initForgotPassword({ role, loginPage }) {
   const sentMsgEl = el("otpSentMsg");
   const destinationEl = el("otpDestination");
   const statusBadge = el("otpStatusBadge");
-  const demoBox = el("demoCodeBox");
-  const demoCodeEl = el("demoCodeValue");
 
   const passwordForm = el("passwordForm");
   const newPassword = el("newPassword");
@@ -53,17 +52,15 @@ export function initForgotPassword({ role, loginPage }) {
   const statusMsg = el("statusMsg");
   const subtitle = el("authSub");
 
-  let request = null;
-  let ticket = null;
+  let accountEmail = "";
+  let oobCode = "";
   let countdownTimer = null;
 
   const SUBTITLES = {
-    identify: "Enter your account email. FarmEZ will send a link to choose a new password.",
-    code: "Enter the code we sent to confirm it's really you.",
-    password: "Identity confirmed. Choose your new password."
+    identify: "Enter your account email. FarmEZ will email you a verification code.",
+    code: "Enter the verification code from that email.",
+    password: "Code confirmed. Choose your new password."
   };
-
-  /* ─── shared UI helpers ─── */
 
   function showStep(name) {
     Object.entries(steps).forEach(([key, node]) => {
@@ -109,19 +106,12 @@ export function initForgotPassword({ role, loginPage }) {
     }
   }
 
-  function selectedChannel() {
-    const picked = channelInputs.find((i) => i.checked);
-    return picked ? picked.value : "email";
+  function maskEmail(email) {
+    const [name, domain] = String(email || "").split("@");
+    if (!domain) return email;
+    const head = name.slice(0, 2);
+    return `${head}${"•".repeat(Math.max(2, name.length - 2))}@${domain}`;
   }
-
-  function paintChannelSelection() {
-    channelInputs.forEach((input) => {
-      const card = input.closest(".reset-channel");
-      if (card) card.classList.toggle("selected", input.checked);
-    });
-  }
-
-  /* ─── resend countdown ─── */
 
   function stopCountdown() {
     if (countdownTimer) clearInterval(countdownTimer);
@@ -134,8 +124,7 @@ export function initForgotPassword({ role, loginPage }) {
   }
 
   function startCountdown() {
-    const config = window.FarmEZOtpConfig || {};
-    let remaining = config.resendCooldownSeconds || 60;
+    let remaining = 60;
     if (resendBtn) {
       resendBtn.disabled = true;
       resendBtn.classList.add("disabled");
@@ -149,50 +138,59 @@ export function initForgotPassword({ role, loginPage }) {
     countdownTimer = setInterval(tick, 1000);
   }
 
-  /* ─── step 1: send the code ─── */
+  function showCodeStep(isResend) {
+    if (destinationEl) destinationEl.textContent = maskEmail(accountEmail);
+    if (sentMsgEl) {
+      sentMsgEl.textContent = isResend
+        ? "We sent a new verification code to"
+        : "We sent a verification code to";
+    }
+    setBadge("pending");
+    showStep("code");
+    startCountdown();
+    if (codeInput) codeInput.focus();
+  }
 
-  async function sendCode() {
-    const value = identifier.value.trim();
+  async function sendCode(isResend) {
+    const value = identifier ? identifier.value.trim() : "";
     clearFieldErrors();
-    if (!isEmail(value)) {
-      showFieldError(identifierError, "Enter the email on your FarmEZ account. This beta sends the reset link by email.");
+    if (!isResetEmail(value)) {
+      showFieldError(identifierError, "Enter the email on your FarmEZ account.");
       return;
     }
 
-    const button = sendBtn;
+    const button = isResend ? resendBtn : sendBtn;
     const original = button ? button.innerHTML : "";
     if (button) {
       button.disabled = true;
-      button.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Sending...';
+      if (!isResend) button.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Sending...';
     }
 
     try {
       await sendResetPasswordEmail(value);
-      showStatus("If that email is registered, a reset link is on the way. Open it to choose a new password.", false);
-      if (button) {
-        button.disabled = false;
-        button.innerHTML = original;
+      accountEmail = value.toLowerCase();
+      oobCode = "";
+      if (sendBtn) {
+        sendBtn.disabled = false;
+        sendBtn.innerHTML = 'Send verification code <i class="fas fa-paper-plane"></i>';
       }
-      return;
+      showCodeStep(isResend);
+      showStatus("If that email is registered, the verification code is on the way.", false);
     } catch (err) {
       showStatus(friendlyResetError(err), true);
       if (button) {
         button.disabled = false;
         button.innerHTML = original;
       }
-      return;
+      if (isResend) stopCountdown();
     }
   }
 
-  /* ─── step 2: verify the code ─── */
-
   async function verify() {
-    showStatus("Open the reset link in your email to choose a new password.", false);
-    return;
     clearFieldErrors();
-    const entered = codeInput.value.trim();
+    const entered = codeInput ? codeInput.value.trim() : "";
     if (!entered) {
-      showFieldError(codeError, "Enter the code you received.");
+      showFieldError(codeError, "Enter the verification code from the email.");
       return;
     }
 
@@ -201,25 +199,26 @@ export function initForgotPassword({ role, loginPage }) {
     verifyBtn.innerHTML = '<i class="fas fa-spinner fa-pulse"></i> Verifying...';
 
     try {
-      const result = await verifyResetCode({ request, code: entered });
-      ticket = result.ticket;
+      const result = await verifyResetPasswordCode(entered);
+      if (accountEmail && result.email && result.email !== accountEmail) {
+        showFieldError(codeError, "That code was sent to a different email.");
+        return;
+      }
+      oobCode = result.oobCode;
+      if (!accountEmail) accountEmail = result.email;
       stopCountdown();
       setBadge("verified");
       showStep("password");
       if (newPassword) newPassword.focus();
     } catch (err) {
-      showFieldError(codeError, friendlyVerifyError(err));
+      showFieldError(codeError, friendlyResetError(err));
     } finally {
       verifyBtn.disabled = false;
       verifyBtn.innerHTML = original;
     }
   }
 
-  /* ─── step 3: set the new password ─── */
-
   async function savePassword() {
-    showStatus("Open the reset link in your email to choose a new password.", false);
-    return;
     clearFieldErrors();
     const pass = newPassword.value;
     const confirm = confirmPassword.value;
@@ -240,7 +239,7 @@ export function initForgotPassword({ role, loginPage }) {
     showStatus("Updating your password...", false);
 
     try {
-      await resetPasswordVerified({ ticket, newPassword: pass });
+      await completePasswordReset({ oobCode, newPassword: pass });
       showStatus("Password updated. You can now sign in with your new password.", false);
       resetBtn.innerHTML = 'Password Saved <i class="fas fa-check"></i>';
       setTimeout(() => { window.location.href = loginPage; }, 1200);
@@ -251,16 +250,9 @@ export function initForgotPassword({ role, loginPage }) {
     }
   }
 
-  /* ─── wiring ─── */
-
-  channelInputs.forEach((input) => {
-    input.addEventListener("change", paintChannelSelection);
-  });
-  paintChannelSelection();
-
   identifyForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    sendCode({ isResend: false });
+    sendCode(false);
   });
 
   codeForm.addEventListener("submit", (e) => {
@@ -274,9 +266,9 @@ export function initForgotPassword({ role, loginPage }) {
   });
 
   if (codeInput) {
-    const maxLen = (window.FarmEZOtpConfig || {}).codeLength || 6;
     codeInput.addEventListener("input", () => {
-      codeInput.value = codeInput.value.replace(/\D/g, "").slice(0, maxLen);
+      const raw = codeInput.value;
+      if (/oobCode|https?:/i.test(raw)) codeInput.value = raw.trim();
       if (codeError) codeError.classList.remove("show");
     });
   }
@@ -285,7 +277,7 @@ export function initForgotPassword({ role, loginPage }) {
     resendBtn.addEventListener("click", (e) => {
       e.preventDefault();
       if (resendBtn.disabled) return;
-      sendCode({ isResend: true });
+      sendCode(true);
     });
   }
 
@@ -293,17 +285,25 @@ export function initForgotPassword({ role, loginPage }) {
     changeMethodBtn.addEventListener("click", (e) => {
       e.preventDefault();
       stopCountdown();
-      request = null;
-      ticket = null;
-      if (demoBox) demoBox.hidden = true;
+      oobCode = "";
+      if (codeInput) codeInput.value = "";
       showStep("identify");
+      if (identifier) identifier.focus();
     });
   }
 
-  // Prefill when the login page forwards an email address.
   const params = new URLSearchParams(location.search);
   if (params.get("email") && identifier) {
     identifier.value = params.get("email");
+    accountEmail = params.get("email").trim().toLowerCase();
+  }
+
+  const arrivedCode = params.get("oobCode");
+  if (arrivedCode && params.get("mode") === "resetPassword") {
+    if (codeInput) codeInput.value = arrivedCode;
+    showStep("code");
+    verify();
+    return;
   }
 
   showStep("identify");

@@ -348,7 +348,11 @@
         .an-range-caption { font-size:13px; color:#5a7f6a; margin:0 0 16px; }
         .an-chart-title { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; font-size: 1.1rem; font-weight: 700; color: #0f4b2b; }
         .an-chart-title .an-icon { width: 34px; height: 34px; font-size: 15px; border-radius: 12px; }
-        .an-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #eef2ef; font-size: 13px; }
+        .an-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #eef2ef; font-size: 13px; gap: 12px; }
+        .an-row span { flex: 1; color: #3d5246; }
+        .an-insight-list { margin: 0; padding-left: 18px; color: #1C3A2B; font-size: 14px; line-height: 1.55; }
+        .an-insight-list li { margin: 0 0 8px; }
+        .an-insight-card { padding: 18px 20px; }
         .form-group { margin-bottom: 18px; }
         .form-group label { font-weight: 600; font-size: 13px; display: block; margin-bottom: 6px; color: #1f3b2c; }
         .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 10px 14px; border-radius: 14px; border: 1px solid #e2ede5; font-size: 14px; }
@@ -437,6 +441,91 @@
         .request-detail-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; padding-top: 16px; border-top: 1px solid #e8f0e4; }
         .deploy-worker-row { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid #e8f0e4; border-radius: 14px; margin-bottom: 8px; }
         .deploy-worker-row.disabled { opacity: 0.5; }
+        .deploy-worker-row.is-top-match { border-color: #c8e6b5; background: #f7fcf4; }
+
+        .worker-status-summary {
+            display: grid;
+            grid-template-columns: repeat(5, minmax(0, 1fr));
+            gap: 10px;
+            margin: 0 0 14px;
+        }
+        .worker-status-card {
+            background: #fff;
+            border: 1px solid #e8f0e4;
+            border-radius: 16px;
+            padding: 12px 14px;
+        }
+        .worker-status-card span {
+            display: block;
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.02em;
+            color: #6f9a7c;
+            margin-bottom: 4px;
+        }
+        .worker-status-card strong {
+            font-size: 1.45rem;
+            color: #0f4b2b;
+            line-height: 1.1;
+        }
+        .worker-status-card.is-available { border-color: #c8e6b5; background: #f7fcf4; }
+        .worker-status-card.is-deployed { border-color: #c5d8f5; background: #f5f8fd; }
+        .worker-status-card.is-unavailable { border-color: #f0e0a8; background: #fffaf0; }
+        .worker-status-card.is-inactive { border-color: #e5e7eb; background: #f8fafc; }
+        #workerStatusFilters .status-filter em {
+            font-style: normal;
+            font-weight: 700;
+            margin-left: 4px;
+            opacity: 0.85;
+        }
+        .worker-profile-reminder {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            background: #fff8e6;
+            border: 1px solid #f0e0a8;
+            border-radius: 16px;
+            padding: 12px 14px;
+            margin: 0 0 14px;
+            color: #5c4a12;
+        }
+        .worker-profile-reminder[hidden] { display: none !important; }
+        .worker-profile-reminder-copy p { margin: 4px 0 0; font-size: 13px; line-height: 1.45; }
+        .worker-profile-reminder-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        @media (max-width: 900px) {
+            .worker-status-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 520px) {
+            .worker-status-summary { grid-template-columns: 1fr; }
+        }
+        .deploy-decision-note {
+            background: #fff8e6;
+            border: 1px solid #f0e0a8;
+            color: #5c4a12;
+            border-radius: 12px;
+            padding: 10px 12px;
+            font-size: 13px;
+            margin-bottom: 12px;
+            line-height: 1.45;
+        }
+        .deploy-selection-counter {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: #f4fbf6;
+            border: 1px solid #c8e6b5;
+            color: #0f4b2b;
+            border-radius: 999px;
+            padding: 8px 14px;
+            font-size: 13px;
+            font-weight: 600;
+        }
+        .deploy-selection-counter.is-complete { background: #e8f6ec; border-color: #1f7b3e; }
+        .deploy-selection-counter.is-over { background: #fff1f0; border-color: #f0b4b0; color: #8a1f1a; }
+        .match-badge.is-recommendation { background: #eef6ea; color: #1f7b3e; border: 1px solid #c8e6b5; }
         .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center; }
         .modal-content { background: white; border-radius: 28px; width: 560px; max-width: 92%; padding: 28px; max-height: 88vh; overflow-y: auto; }
         .modal-content.modal-wide { width: 720px; }
@@ -786,15 +875,20 @@
 
             <div class="chart-card">
                     <div class="chart-header">
-                        <div><h3>Client Request Trend</h3><p>Incoming requests over the last 6 months</p></div>
-                        <button type="button" class="kpi-badge" id="refreshChartBtn" style="cursor:pointer;border:none;">Last 6 Months</button>
+                        <div><h3>Client Request Trend</h3><p id="agencyTrendCaption">Incoming requests for workforce planning</p></div>
+                        <select id="agencyTrendPreset" class="kpi-badge" style="cursor:pointer;border:1px solid #d7ebda;background:#fff;color:#0f4b2b;padding:6px 10px;border-radius:999px;font-weight:700;" aria-label="Trend lookback">
+                            <option value="6">Last 6 months</option>
+                            <option value="12" selected>Last 12 months</option>
+                            <option value="24">Last 24 months</option>
+                            <option value="all">All time</option>
+                        </select>
                     </div>
                     <div class="chart-frame"><canvas id="agencyTrendChart"></canvas></div>
             </div>
             <div class="two-col-dashboard section-block">
                 <div class="chart-card">
                     <div class="section-head" style="margin-bottom:12px;">
-                        <div><h3>Contracts Needing Action</h3><p>Agreement records to upload or send for client review.</p></div>
+                        <div><h3>Contracts Needing Action</h3><p>Jobs that still need a signed scan uploaded after face-to-face signing.</p></div>
                     </div>
                     <div class="jobs-table-wrap">
                         <table class="jobs-table">
@@ -890,6 +984,8 @@
                     <div class="form-group"><label>Services Offered</label><div class="skill-tags-wrap" id="servicesTags"></div></div>
                     <div class="form-group"><label>Specializations</label><input type="text" id="specializations" placeholder="e.g., Sugarcane, rice, corn operations"></div>
                     <div class="form-group"><label>Agency Description</label><textarea id="agencyDescription" rows="3"></textarea></div>
+                    <div class="form-group"><label>Office address (for in-person payment)</label><input type="text" id="officeAddress" placeholder="Where clients can pay you in person"></div>
+                    <div class="form-group"><label>Payment visit hours / notes</label><textarea id="payoutNotes" rows="2" placeholder="e.g., Weekdays 9am–5pm; bring cash or show GCash transfer"></textarea></div>
                     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
                         <button type="button" id="editAgencyProfileBtn" class="btn-primary-modal" style="width:auto;padding:12px 28px;"><i class="fas fa-edit"></i> Edit Profile</button>
                     </div>
@@ -900,7 +996,7 @@
         <!-- Client Requests -->
         <div id="clientRequestsView" style="display:none;">
             <div class="dashboard-header-row">
-                <div class="welcome-area"><h1>Job Requests</h1><p>The client posts the job. You check it and approve it. After the client confirms, release the contract. Deploy workers after the client agrees.</p></div>
+                <div class="welcome-area"><h1>Job Requests</h1><p>Review incoming jobs with no six-month cutoff — use the lookback filter to plan workforce sourcing months ahead. After the client confirms, deploy matched workers. Sign contracts face to face, then upload the signed scan in Contract Vault.</p></div>
             </div>
             <div class="status-filter-bar" id="requestStatusFilters">
                 <button type="button" class="status-filter active" data-filter="all">All</button>
@@ -955,12 +1051,29 @@
                     <button type="button" class="post-job-btn" id="addWorkerBtn"><i class="fas fa-user-plus"></i> Add Worker Profile</button>
                 </div>
             </div>
+            <div id="workerProfileReminder" class="worker-profile-reminder" hidden>
+                <div class="worker-profile-reminder-copy">
+                    <strong><i class="fas fa-bell"></i> Reminder: review worker profiles</strong>
+                    <p>Update skills, contact, experience, and status regularly so FarmEZ matching uses current data.</p>
+                </div>
+                <div class="worker-profile-reminder-actions">
+                    <button type="button" class="btn-outline-sm" id="workerProfileReminderLater">Remind me later</button>
+                    <button type="button" class="btn-primary-sm" id="workerProfileReminderDone">Mark profiles reviewed</button>
+                </div>
+            </div>
+            <div class="worker-status-summary" id="workerStatusSummary" aria-label="Worker status counts">
+                <article class="worker-status-card is-total"><span>Total workers</span><strong id="workerCountTotal">0</strong></article>
+                <article class="worker-status-card is-available"><span>Available</span><strong id="workerCountAvailable">0</strong></article>
+                <article class="worker-status-card is-deployed"><span>Deployed</span><strong id="workerCountDeployed">0</strong></article>
+                <article class="worker-status-card is-unavailable"><span>Unavailable</span><strong id="workerCountUnavailable">0</strong></article>
+                <article class="worker-status-card is-inactive"><span>Inactive</span><strong id="workerCountInactive">0</strong></article>
+            </div>
             <div class="status-filters" id="workerStatusFilters" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-                <button type="button" class="status-filter active" data-worker-status="all">All</button>
-                <button type="button" class="status-filter" data-worker-status="Available">Available</button>
-                <button type="button" class="status-filter" data-worker-status="Deployed">Deployed</button>
-                <button type="button" class="status-filter" data-worker-status="Unavailable">Unavailable</button>
-                <button type="button" class="status-filter" data-worker-status="Inactive">Inactive</button>
+                <button type="button" class="status-filter active" data-worker-status="all">All <em id="workerFilterCountAll">0</em></button>
+                <button type="button" class="status-filter" data-worker-status="Available">Available <em id="workerFilterCountAvailable">0</em></button>
+                <button type="button" class="status-filter" data-worker-status="Deployed">Deployed <em id="workerFilterCountDeployed">0</em></button>
+                <button type="button" class="status-filter" data-worker-status="Unavailable">Unavailable <em id="workerFilterCountUnavailable">0</em></button>
+                <button type="button" class="status-filter" data-worker-status="Inactive">Inactive <em id="workerFilterCountInactive">0</em></button>
             </div>
             <div id="workerPoolFilterMount"></div>
             <div class="chart-card" style="padding:0;overflow:hidden;">
@@ -978,8 +1091,8 @@
         <!-- Contracts -->
         <div id="contractsView" style="display:none;">
             <div class="dashboard-header-row">
-                <div class="welcome-area"><h1>Contract Vault</h1><p>Confirmed clients are listed here. Upload each agreement, then both of you e-sign the same file.</p></div>
-                <button type="button" class="post-job-btn" id="uploadContractBtn"><i class="fas fa-upload"></i> Upload Contract</button>
+                <div class="welcome-area"><h1>Contract Vault</h1><p>Sign with the client face to face, then upload a photo or PDF of the signed paperwork. Uploads do not block deploying workers.</p></div>
+                <button type="button" class="post-job-btn" id="uploadContractBtn"><i class="fas fa-upload"></i> Upload Signed Scan</button>
             </div>
             <div class="status-filters" id="contractClientFilters" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
                 <button type="button" class="status-filter active" data-contract-scope="active">Active clients</button>
@@ -989,7 +1102,7 @@
             <div class="chart-card" style="padding:0;overflow:hidden;">
                 <div class="jobs-table-wrap">
                     <table class="jobs-table" id="contractsTable">
-                        <thead><tr><th>With</th><th>Job</th><th>File</th><th>Status</th><th>E-sign</th><th>Uploaded</th><th>Action</th></tr></thead>
+                        <thead><tr><th>With</th><th>Job</th><th>File</th><th>Status</th><th>Source</th><th>Uploaded</th><th>Action</th></tr></thead>
                         <tbody></tbody>
                     </table>
                 </div>
@@ -997,11 +1110,11 @@
             <div class="chart-card" style="padding:0;overflow:hidden;margin-top:20px;">
                 <div style="padding:20px 20px 0 20px;">
                     <h3 style="font-weight:700;color:#0f4b2b;">Transaction history</h3>
-                    <p style="font-size:13px;color:#6f9a7c;margin-top:4px;">Payments the farm owner sends after confirming a completed job. Confirm the payment, then generate the receipt.</p>
+                    <p style="font-size:13px;color:#6f9a7c;margin-top:4px;">Client pays FarmEZ (or in person), uploads proof. You verify once — FarmEZ keeps its fee and your wage share is released with the receipt.</p>
                 </div>
                 <div class="jobs-table-wrap">
                     <table class="jobs-table" id="paymentHistoryTable">
-                        <thead><tr><th>Date</th><th>Job</th><th>Client</th><th>Amount</th><th>Method</th><th>Status</th><th>Receipt</th></tr></thead>
+                        <thead><tr><th>Date</th><th>Job</th><th>Client</th><th>Total</th><th>Your share</th><th>Method</th><th>Status</th><th>Receipt</th></tr></thead>
                         <tbody></tbody>
                     </table>
                 </div>
@@ -1037,7 +1150,7 @@
             <div class="dashboard-header-row">
                 <div class="welcome-area">
                     <h1>Analytics</h1>
-                    <p>Descriptive measures of <strong>your operations</strong> — incoming jobs, services requested, worker pool, and contract statuses. This is not the client’s request dashboard.</p>
+                    <p>Descriptive analytics for <strong>your agency operations and workforce</strong> — what is counted, over which period, and short insights from stored records (requests, contracts, workers, attendance, and ratings).</p>
                 </div>
             </div>
             <div class="an-range-bar">
@@ -1047,6 +1160,9 @@
                         <option value="all">All time</option>
                         <option value="7d">Last 7 days</option>
                         <option value="month">This month</option>
+                        <option value="6m">Last 6 months</option>
+                        <option value="12m">Last 12 months</option>
+                        <option value="24m">Last 24 months</option>
                         <option value="year">This year</option>
                         <option value="custom">Custom dates</option>
                     </select>
@@ -1058,19 +1174,36 @@
                 <button type="button" class="btn-outline-sm" id="anRangeApplyBtn">Apply</button>
             </div>
             <p class="an-range-caption">Showing: <strong id="anRangeCaption">All time</strong>. Percentage notes compare this range with the equal-length period before it.</p>
+            <div class="chart-card an-insight-card" style="margin-bottom:16px;">
+                <h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-lightbulb"></i></span>Insights from stored records</h3>
+                <ul id="anInsightList" class="an-insight-list"><li>Loading insights…</li></ul>
+                <p class="an-measure" id="anDataCoverageNote" style="margin-top:8px;"></p>
+            </div>
             <div class="analytics-grid">
-                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-inbox"></i></div><label>Client Requests Received</label></div><strong id="anTotalRequests">0</strong><span class="an-measure" id="anTotalRequestsSub">Jobs sent to this agency</span></div>
-                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-check-double"></i></div><label>Accepted vs Declined</label></div><strong id="anAcceptedDeclined">0 / 0</strong><span class="an-measure" id="anAcceptedDeclinedSub">How you responded to incoming jobs</span></div>
-                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-clipboard-check"></i></div><label>Completed Jobs</label></div><strong id="anCompleted">0</strong><span class="an-measure" id="anCompletedSub">Jobs finished in this range</span></div>
-                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-users"></i></div><label>Available vs Deployed Workers</label></div><strong><span id="anWorkersAvail">0</span> / <span id="anWorkersAssigned">0</span></strong><span class="an-measure" id="anWorkersSub">Current worker-pool snapshot</span></div>
-                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-seedling"></i></div><label>Most Requested Service</label></div><strong id="anTopService" style="font-size:1.1rem;">—</strong><span class="an-measure" id="anTopServiceSub">Labor type on incoming jobs</span></div>
-                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-clock"></i></div><label>Average Response Time</label></div><strong id="anResponseTime" style="font-size:1.1rem;">—</strong><span class="an-measure">Not tracked until timestamps are recorded on approve/decline</span></div>
+                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-inbox"></i></div><label>Client Requests Received</label></div><strong id="anTotalRequests">0</strong><span class="an-measure" id="anTotalRequestsSub">Count of requests with start/received date in range</span></div>
+                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-check-double"></i></div><label>Accepted vs Declined</label></div><strong id="anAcceptedDeclined">0 / 0</strong><span class="an-measure" id="anAcceptedDeclinedSub">Accepted/active vs declined/ended in range</span></div>
+                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-clipboard-check"></i></div><label>Completed Jobs</label></div><strong id="anCompleted">0</strong><span class="an-measure" id="anCompletedSub">Requests marked completed in range</span></div>
+                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-users"></i></div><label>Available vs Deployed Workers</label></div><strong><span id="anWorkersAvail">0</span> / <span id="anWorkersAssigned">0</span></strong><span class="an-measure" id="anWorkersSub">Current pool snapshot by worker status</span></div>
+                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-seedling"></i></div><label>Most Requested Service</label></div><strong id="anTopService" style="font-size:1.1rem;">—</strong><span class="an-measure" id="anTopServiceSub">Most common skill/work type on ranged requests</span></div>
+                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-user-check"></i></div><label>Attendance Rate</label></div><strong id="anAttendanceRate" style="font-size:1.1rem;">—</strong><span class="an-measure" id="anAttendanceSub">Present ÷ (present + absent + late) from daily logs</span></div>
             </div>
             <div class="two-col-dashboard">
-                <div class="chart-card"><h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-file-contract"></i></span>Contracts by Status</h3><div id="anContractBreakdown"></div></div>
-                <div class="chart-card"><h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-star"></i></span>Average Client Rating</h3><p style="font-size:2rem;font-weight:800;color:#0f4b2b;" id="anClientRating">—</p></div>
+                <div class="chart-card"><h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-file-contract"></i></span>Contracts by Status</h3><p class="an-measure" style="margin-bottom:8px;">Measured: contract vault records by status in the selected upload-date range.</p><div id="anContractBreakdown"></div></div>
+                <div class="chart-card"><h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-star"></i></span>Average Client Rating</h3><p style="font-size:2rem;font-weight:800;color:#0f4b2b;" id="anClientRating">—</p><p class="an-measure" id="anClientRatingSub">Mean score from stored client ratings for this agency</p></div>
             </div>
-            <div class="chart-card" style="margin-top:20px;"><h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-chart-bar"></i></span>Client Requests per Month</h3><div class="chart-frame"><canvas id="analyticsChart"></canvas></div></div>
+            <div class="two-col-dashboard" style="margin-top:20px;">
+                <div class="chart-card">
+                    <h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-trophy"></i></span>Worker rankings (performance)</h3>
+                    <p class="an-measure" style="margin-bottom:8px;">Measured: average daily progress from attendance/daily logs (higher = more harvest/output logged).</p>
+                    <div id="anWorkerRankings"></div>
+                </div>
+                <div class="chart-card">
+                    <h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-calendar-check"></i></span>Attendance mix</h3>
+                    <p class="an-measure" style="margin-bottom:8px;">Measured: present / absent / late marks in worker daily logs.</p>
+                    <div id="anAttendanceMix"></div>
+                </div>
+            </div>
+            <div class="chart-card" style="margin-top:20px;"><h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-chart-bar"></i></span>Client Requests per Month</h3><p class="an-measure" style="margin-bottom:8px;">Measured: count of client requests bucketed by month (start/received date).</p><div class="chart-frame"><canvas id="analyticsChart"></canvas></div></div>
         </div>
 
         <!-- Help -->
@@ -1108,7 +1241,7 @@
                         <article class="help-guide-tile">
                             <div class="help-guide-icon"><i class="fas fa-user-check"></i></div>
                             <h4>Worker assignment</h4>
-                            <p>Review the request, chat with the client, and release the contract. After both of you sign, it shows in Contract Vault. Then check the workers on the matching side and press Deploy.</p>
+                            <p>Review and approve the request. After the client confirms, select matched workers and press Deploy. Sign the paperwork face to face, then upload the signed scan in Contract Vault.</p>
                         </article>
                         <article class="help-guide-tile">
                             <div class="help-guide-icon"><i class="fas fa-clock"></i></div>
@@ -1118,7 +1251,7 @@
                         <article class="help-guide-tile">
                             <div class="help-guide-icon"><i class="fas fa-file-contract"></i></div>
                             <h4>Contracts</h4>
-                            <p>Upload the private agreement after workers are deployed. To close a partnership, use End Arrangement. Admin does not decide fault.</p>
+                            <p>Sign face to face with the client, then upload a photo or PDF of the signed paperwork in Contract Vault. Deploying workers does not wait on this upload. To close a partnership, use End Arrangement.</p>
                         </article>
                     </div>
                 </div>
@@ -1210,18 +1343,25 @@
 <div id="deployWorkersModal" class="modal">
     <div class="modal-content modal-wide">
         <div class="modal-header">
-            <h2 style="color:#0f4b2b;">Confirm workers</h2>
+            <h2 style="color:#0f4b2b;">Deploy workers</h2>
             <button type="button" id="closeDeployModal" class="btn-outline-sm">Close</button>
         </div>
         <div id="deployJobSummary" style="font-size:14px;color:#1c3a2b;margin-bottom:16px;"></div>
-        <h4 style="margin-bottom:10px;color:#0f4b2b;">Qualified workers from your pool</h4>
+        <div id="deployDecisionNote" class="deploy-decision-note">
+            <strong>Recommendations only.</strong> System-matched workers are suggestions. Your agency makes the final deployment decision manually — consider skills, availability, and the number of workers required.
+        </div>
+        <div id="deploySelectionCounter" class="deploy-selection-counter" aria-live="polite">
+            Selected <strong id="deploySelectedCount">0</strong> of <strong id="deployRequiredCount">0</strong> required
+        </div>
+        <h4 style="margin:14px 0 10px;color:#0f4b2b;">Your worker pool</h4>
+        <p style="font-size:12px;color:#6f9a7c;margin:0 0 10px;">Matched workers are labeled <em>Recommendation</em>. Select or deselect freely — FarmEZ does not auto-deploy.</p>
         <div id="deployWorkersList"></div>
         <div class="form-row" style="margin-top:16px;">
             <div class="form-group"><label>Agency contact person</label><input type="text" id="deployContactPerson" placeholder="Field supervisor name"></div>
             <div class="form-group"><label>Contact phone</label><input type="text" id="deployContactPhone" placeholder="+63 9XX XXX XXXX"></div>
         </div>
         <p style="font-size:12px;color:#6f9a7c;margin:8px 0 0;">Workers already booked on overlapping dates are marked busy. FarmEZ does not double-book the same worker.</p>
-        <button type="button" id="confirmDeployBtn" class="btn-primary-modal" style="margin-top:12px;"><i class="fas fa-user-check"></i> Confirm</button>
+        <button type="button" id="confirmDeployBtn" class="btn-primary-modal" style="margin-top:12px;"><i class="fas fa-user-check"></i> Confirm deployment</button>
     </div>
 </div>
 
@@ -1278,7 +1418,7 @@
 </div>
 
 <script src="js/firebase-shim.js"></script>
-<script src="js/farmez-labor-types.js?v=20261106d"></script>
+<script src="js/farmez-labor-types.js?v=20261120b"></script>
 <script src="js/farmez-service-autocomplete.js?v=20261104h"></script>
 <script type="module" src="js/firebase-api-bridge.js?v=20261110a"></script>
     <script src="js/account-status.js?v=20261106p"></script>
@@ -1286,13 +1426,14 @@
 <script src="js/farmez-mock-registry.js"></script>
 <script src="js/farmez-notifications.js?v=20261028ax"></script>
 <script src="js/farmez-support-tickets.js"></script>
-<script src="js/job-request-flow.js?v=20261110z"></script>
-<script src="js/farmez-analytics-range.js"></script>
+<script src="js/job-request-flow.js?v=20261120i"></script>
+<script src="js/farmez-analytics-range.js?v=20261120i"></script>
+<script src="js/farmez-workforce-seed.js?v=20261120j"></script>
 <script src="js/farmez-feature-lock.js?v=20261028aq"></script>
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/agency-verified-portal.js?v=20261110aa"></script>
-    <script src="js/agency-verified-dashboard.boot.js?v=20261030k"></script>
+<script src="js/agency-verified-portal.js?v=20261120j"></script>
+    <script src="js/agency-verified-dashboard.boot.js?v=20261120i"></script>
 </body>
 </html>

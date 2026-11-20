@@ -265,8 +265,11 @@
       const lng = selectedLng;
       lookup.then((city) => {
         if (selectedLat !== lat || selectedLng !== lng) return;
-        display.innerHTML = `<i class="fas fa-map-pin"></i> ${city || 'Pinned city'}`;
+        display.innerHTML = `<i class="fas fa-map-pin"></i> ${city || 'Pinned city'} (selected farm)`;
+        window.ClientVerifiedPortal?.applyPinToActiveFarm?.(lat, lng, city || '');
       });
+    } else if (selectedLat != null && selectedLng != null) {
+      window.ClientVerifiedPortal?.applyPinToActiveFarm?.(selectedLat, selectedLng, '');
     }
   }
 
@@ -352,10 +355,10 @@
   }
 
   function openPostJobModal() {
-    const workers = document.getElementById('workersNeeded');
-    if (workers && workers.value === '10') workers.value = '0';
-    stopNumberWheel('workersNeeded');
     stopNumberWheel('experienceYears');
+    if (!document.querySelector('#farmSitesList .farm-site-card')) {
+      window.ClientVerifiedPortal?.renderFarmSites?.();
+    }
     if (postJobModal) postJobModal.style.display = 'flex';
     setTimeout(() => {
       if (!mapInitialized) initModalMap();

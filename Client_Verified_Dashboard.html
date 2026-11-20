@@ -585,6 +585,48 @@
             .form-row-dates { grid-template-columns: 1fr; }
         }
 
+        .farm-sites-list { display: flex; flex-direction: column; gap: 12px; }
+        .farm-site-card {
+            border: 1px solid #e2ede5;
+            border-radius: 16px;
+            padding: 14px;
+            background: #fbfef9;
+            position: relative;
+        }
+        .farm-site-card.is-active {
+            border-color: #1f7b3e;
+            box-shadow: 0 0 0 3px rgba(31, 123, 62, 0.12);
+        }
+        .farm-site-card-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .farm-site-card-head strong { color: #0f4b2b; font-size: 13px; }
+        .farm-site-grid {
+            display: grid;
+            grid-template-columns: 1.2fr 1.4fr 0.7fr;
+            gap: 10px;
+        }
+        @media (max-width: 720px) {
+            .farm-site-grid { grid-template-columns: 1fr; }
+        }
+        .farm-site-pin-note {
+            margin-top: 8px;
+            font-size: 12px;
+            color: #6f9a7c;
+        }
+        .farm-site-remove {
+            border: none;
+            background: transparent;
+            color: #b45309;
+            cursor: pointer;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
         .map-container {
             height: 280px;
             border-radius: 16px;
@@ -932,7 +974,7 @@
         .help-ticket-btn:hover { background: #145c2c; }
         @media (max-width: 1100px) { .agency-cards-grid, .analytics-grid { grid-template-columns: 1fr; } .messages-layout { grid-template-columns: 1fr; } .two-col-dashboard { grid-template-columns: 1fr; } .help-support-grid { grid-template-columns: 1fr; } }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261110ab">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261120i">
 </head>
 <body>
 
@@ -1021,7 +1063,7 @@
             <div class="chart-card section-block" id="agreementsInPlaceCard" style="padding:0; overflow:hidden;">
                 <div style="padding:20px 20px 0 20px;">
                     <h3 style="font-weight:700;color:#0f4b2b;">Agreements in place</h3>
-                    <p style="font-size:13px;color:#6f9a7c;margin-top:4px;">Jobs where you and the agency have both e-signed. Tap a row to open the agreement.</p>
+                    <p style="font-size:13px;color:#6f9a7c;margin-top:4px;">Jobs where a signed contract scan has been uploaded. Tap a row to open the agreement.</p>
                 </div>
                 <div class="jobs-table-wrap">
                     <table class="jobs-table">
@@ -1156,7 +1198,7 @@
                 <div class="dashboard-header-row">
                     <div class="welcome-area">
                         <h1>Matched workers</h1>
-                        <p>Workers from agencies you have a contract with, grouped by job. Work status and today’s attendance come from the agency.</p>
+                        <p>Workers from agencies you have a contract with, grouped by job. Each job includes a progress overview with per-farm fill and recent updates. Work status and today’s attendance come from the agency.</p>
                     </div>
                 </div>
                 <div class="deploy-summary" aria-label="Deployment summary">
@@ -1164,18 +1206,20 @@
                     <article class="deploy-summary-card"><span>Active deployments</span><strong data-deploy-count="active">0</strong></article>
                     <article class="deploy-summary-card"><span>Completed jobs</span><strong data-deploy-count="completed">0</strong></article>
                 </div>
+                <div id="jobProgressOverview" hidden></div>
                 <div id="matchedCrewList"></div>
             </div>
 
             <!-- Contracts View -->
         <div id="contractsView" style="display:none;">
             <div class="dashboard-header-row">
-                <div class="welcome-area"><h1>Contract Vault</h1><p>After you confirm the agency, they release the agreement here and on the job card. Open it and type your full name to agree. The agency deploys workers after you agree.</p></div>
+                <div class="welcome-area"><h1>Contract Vault</h1><p>Sign with the agency face to face, then upload a photo or PDF of the signed paperwork. The agency can deploy workers without waiting on e-sign. Either party can upload the scan.</p></div>
+                <button type="button" class="post-job-btn" id="clientUploadContractBtn"><i class="fas fa-upload"></i> Upload Signed Scan</button>
             </div>
             <div class="chart-card" style="padding:0;overflow:hidden;margin-bottom:20px;">
                 <div style="padding:20px 20px 0 20px;">
                     <h3 style="font-weight:700;color:#0f4b2b;">Agreements in place</h3>
-                    <p style="font-size:13px;color:#6f9a7c;margin-top:4px;">Both signatures are on these jobs. Tap a row to review the agreement.</p>
+                    <p style="font-size:13px;color:#6f9a7c;margin-top:4px;">Jobs where a signed contract scan has been uploaded. Tap a row to review the agreement.</p>
                 </div>
                 <div class="jobs-table-wrap">
                     <table class="jobs-table">
@@ -1187,7 +1231,7 @@
             <div class="chart-card" style="padding:0;overflow:hidden;">
                 <div class="jobs-table-wrap">
                     <table class="jobs-table">
-                        <thead><tr><th>With</th><th>Job</th><th>Contract Status</th><th>E-sign</th><th>Uploaded Date</th><th>Action</th></tr></thead>
+                        <thead><tr><th>With</th><th>Job</th><th>Contract Status</th><th>Source</th><th>Uploaded Date</th><th>Action</th></tr></thead>
                         <tbody id="contractsTableBody"></tbody>
                     </table>
                 </div>
@@ -1195,7 +1239,7 @@
             <div class="chart-card" style="padding:0;overflow:hidden;margin-top:20px;">
                 <div style="padding:20px 20px 0 20px;">
                     <h3 style="font-weight:700;color:#0f4b2b;">Payment history</h3>
-                    <p style="font-size:13px;color:#6f9a7c;margin-top:4px;">Confirm a completed job, pay the agreed amount, then the agency confirms it and issues a receipt.</p>
+                    <p style="font-size:13px;color:#6f9a7c;margin-top:4px;">Pay FarmEZ outside the app (or at the agency), upload proof, then the agency verifies once. FarmEZ keeps its fee and releases wages to the agency.</p>
                 </div>
                 <div class="jobs-table-wrap">
                     <table class="jobs-table">
@@ -1237,7 +1281,7 @@
             <div class="dashboard-header-row">
                 <div class="welcome-area">
                     <h1>Analytics</h1>
-                    <p>Descriptive measures of <strong>your job postings</strong> only — posting volume, status, services, and assigned workers. This is not agency labor-pool data.</p>
+                    <p>Descriptive analytics for <strong>your job postings</strong> — what is counted, over which period, and short insights from stored request records (not agency labor-pool rankings).</p>
                 </div>
             </div>
             <div class="an-range-bar">
@@ -1247,6 +1291,9 @@
                         <option value="all">All time</option>
                         <option value="7d">Last 7 days</option>
                         <option value="month">This month</option>
+                        <option value="6m">Last 6 months</option>
+                        <option value="12m">Last 12 months</option>
+                        <option value="24m">Last 24 months</option>
                         <option value="year">This year</option>
                         <option value="custom">Custom dates</option>
                     </select>
@@ -1258,11 +1305,16 @@
                 <button type="button" class="btn-outline-sm" id="anRangeApplyBtn">Apply</button>
             </div>
             <p class="an-range-caption">Showing: <strong id="anRangeCaption">All time</strong>. Percentage notes compare this range with the equal-length period before it.</p>
+            <div class="chart-card an-insight-card" style="margin-bottom:16px;padding:18px 20px;">
+                <h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-lightbulb"></i></span>Insights from stored records</h3>
+                <ul id="anInsightList" class="an-insight-list" style="margin:0;padding-left:18px;font-size:14px;line-height:1.55;color:#1C3A2B;"><li>Loading insights…</li></ul>
+                <p class="an-measure" id="anDataCoverageNote" style="margin-top:8px;"></p>
+            </div>
             <div class="analytics-grid">
-                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-clipboard-list"></i></div><label>Total Job Postings</label></div><strong id="anTotalRequests">0</strong><span class="an-measure" id="anTotalRequestsSub">Count of postings you created</span></div>
-                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-spinner"></i></div><label>Active</label></div><strong id="anActiveOngoing">0</strong><span class="an-measure" id="anActiveOngoingSub">Requests not yet completed or ended</span></div>
-                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-check-double"></i></div><label>Completed Requests</label></div><strong id="anCompletedTotal">0</strong><span class="an-measure" id="anCompletedTotalSub">Requests marked completed</span></div>
-                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-users"></i></div><label>Workers Hired / Assigned</label></div><strong id="anWorkersHired">0</strong><span class="an-measure" id="anWorkersHiredSub">Workers assigned to your requests</span></div>
+                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-clipboard-list"></i></div><label>Total Job Postings</label></div><strong id="anTotalRequests">0</strong><span class="an-measure" id="anTotalRequestsSub">Measured: postings with posted/start date in range</span></div>
+                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-spinner"></i></div><label>Active</label></div><strong id="anActiveOngoing">0</strong><span class="an-measure" id="anActiveOngoingSub">Measured: requests not completed/ended/cancelled</span></div>
+                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-check-double"></i></div><label>Completed Requests</label></div><strong id="anCompletedTotal">0</strong><span class="an-measure" id="anCompletedTotalSub">Measured: requests marked completed</span></div>
+                <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-users"></i></div><label>Workers Hired / Assigned</label></div><strong id="anWorkersHired">0</strong><span class="an-measure" id="anWorkersHiredSub">Measured: sum of workersAssigned on ranged requests</span></div>
             </div>
             <div class="two-col-dashboard">
                 <div class="chart-card">
@@ -1319,7 +1371,7 @@
                         <article class="help-guide-tile">
                             <div class="help-guide-icon"><i class="fas fa-file-contract"></i></div>
                             <h4>Contracts</h4>
-                            <p>You post the job. The agency approves it, you confirm, then they release the contract. Agree in Contract Vault, and the agency deploys the workers. To end a partnership, use End Arrangement.</p>
+                            <p>You post the job. The agency approves it, you confirm, then the agency deploys the workers. Sign the contract face to face, then upload the signed scan in Contract Vault. To end a partnership, use End Arrangement.</p>
                         </article>
                     </div>
                 </div>
@@ -1364,7 +1416,7 @@
             <div class="form-group">
                 <label for="workTypeSelect">Skills *</label>
                 <div id="workTypePicker" class="job-type-picker"></div>
-                <p class="form-hint" style="margin:8px 0 0;font-size:12px;color:#6f9a7c;">Choose the skills this job needs. Add any other skill in the field below.</p>
+                <p class="form-hint" id="skillsFilterHint" style="margin:8px 0 0;font-size:12px;color:#6f9a7c;">Choose a type of work above to filter suggested skills. You can still add other skills below.</p>
                 <div class="skill-input-row" style="margin-top:8px;">
                     <input type="text" id="workTypeOther" placeholder="Other work to be done">
                     <button type="button" id="addWorkTypeOther" class="btn-outline-sm">Add</button>
@@ -1381,17 +1433,32 @@
                 <option>Mixed Agriculture</option>
                 <option>General Agriculture</option>
             </select></div>
-            <div class="form-group"><label>Number of Workers</label><input type="number" id="workersNeeded" value="0" min="0" step="1"></div>
-            <p class="form-hint" style="margin:-8px 0 16px;font-size:12px;color:#6f9a7c;">If the workload is too large for this count and timeframe, the agency can propose a different number after you send the request.</p>
             <div class="form-group"><label>Daily rate (₱) *</label><input type="text" inputmode="numeric" id="hourlyRate" autocomplete="off" placeholder="At least 450 per worker" required></div>
             <div class="form-group"><label>Years of experience</label><input type="number" id="experienceYears" min="0" step="1" value="0"></div>
-            <div class="form-group"><label>Farm Location</label><input type="text" id="workLocation" placeholder="e.g., Bacolod City, Negros Occidental"></div>
+
+            <!-- Multi-farm / work locations (REVIEW: per-farm worker quotas) -->
+            <div class="form-group farm-sites-block">
+                <label><i class="fas fa-map-marker-alt"></i> Farms / work locations *</label>
+                <p class="form-hint" style="margin:0 0 10px;font-size:12px;color:#6f9a7c;">
+                    Add every farm this request covers. Name and locate each one separately, and set how many workers each farm needs.
+                    <strong>Default (for review):</strong> workers are distributed by your per-farm counts — the agency assigns crew to each farm up to that quota. Total workers = sum across farms.
+                </p>
+                <input type="hidden" id="workerDistributionMode" value="per_farm_quota">
+                <div id="farmSitesList" class="farm-sites-list"></div>
+                <button type="button" id="addFarmSiteBtn" class="btn-outline-sm" style="margin-top:8px;"><i class="fas fa-plus"></i> Add another farm</button>
+                <p class="form-hint" style="margin:10px 0 0;font-size:12px;color:#6f9a7c;">Total workers for this request: <strong id="farmSitesTotalWorkers">0</strong></p>
+                <!-- Backward-compatible fields kept in sync with the primary (first) farm -->
+                <input type="hidden" id="workersNeeded" value="0">
+                <input type="hidden" id="workLocation" value="">
+                <input type="hidden" id="latitude" value="">
+                <input type="hidden" id="longitude" value="">
+            </div>
             <div class="form-group">
-                <label><i class="fas fa-draw-polygon"></i> Pin Work Area on Map (optional)</label>
+                <label><i class="fas fa-draw-polygon"></i> Pin selected farm on map (optional)</label>
+                <p class="form-hint" style="margin:0 0 8px;font-size:12px;color:#6f9a7c;">Select a farm row above, then pin or use GPS. The pin is saved on that farm only.</p>
                 <button type="button" id="gpsBtnModal" class="gps-btn"><i class="fas fa-crosshairs"></i> Use My GPS Location</button>
                 <div id="jobMap" class="map-container"></div>
                 <div class="selected-coords" id="selectedCoordsDisplay"><i class="fas fa-crosshairs"></i> No location selected — click on map</div>
-                <input type="hidden" id="latitude" value=""><input type="hidden" id="longitude" value="">
             </div>
             <div class="form-row-dates">
                 <div class="form-group"><label>Start Date *</label><input type="date" id="startDate" required></div>
@@ -1429,7 +1496,7 @@
             <div class="crew-match-head">
                 <p class="crew-match-kicker">Best matches</p>
                 <h2>Crews that fit your posted job</h2>
-                <p id="matchResultsSubtitle">Ranked by skills, location, capacity, rate, experience and rating.</p>
+                <p id="matchResultsSubtitle">Rule-based · top 10 closest · Skills 30% · Location 20% · Worker capacity 15% · Daily rate 10% · Worker experience 10% · Agency ratings 15%.</p>
             </div>
             <button type="button" id="closeMatchResultsBtn" aria-label="Close"><i class="fas fa-times"></i></button>
         </div>
@@ -1505,7 +1572,7 @@
         <button type="button" class="settle-close" id="settleClose" aria-label="Close"><i class="fas fa-times"></i></button>
         <div id="settleStep1">
             <h2 id="settleTitle">Review payment</h2>
-            <p class="settle-sub">Check the details before you pay</p>
+            <p class="settle-sub">You pay FarmEZ the full amount. FarmEZ keeps its fee and releases the rest to the agency after verification.</p>
             <div class="settle-steps" id="settleSteps1"></div>
             <div class="settle-sheet" id="settleReview"></div>
             <div class="settle-actions">
@@ -1514,25 +1581,38 @@
             </div>
         </div>
         <div id="settleStep2" hidden>
-            <h2>Choose how to pay</h2>
-            <p class="settle-sub" id="settlePayLead"></p>
+            <h2>Pay &amp; upload proof</h2>
+            <p class="settle-sub" id="settlePayLead">Pay outside FarmEZ, then upload your receipt.</p>
             <div class="settle-steps" id="settleSteps2"></div>
-            <p class="settle-kicker">Payment method</p>
+            <div id="settleInstructions" class="settle-instructions"></div>
+            <p class="settle-kicker">How did you pay?</p>
             <div id="settleMethods"></div>
             <div class="settle-total" id="settleTotal"></div>
+            <div class="settle-proof-fields">
+                <label for="settleTxnRef">Transaction reference number</label>
+                <input type="text" id="settleTxnRef" placeholder="From your GCash / bank / cash receipt" autocomplete="off">
+                <label for="settlePayerName">Payer name (optional)</label>
+                <input type="text" id="settlePayerName" placeholder="Name on the receipt" autocomplete="name">
+                <label class="agreement-file-btn" for="settleProofFile"><i class="fas fa-camera"></i> Upload receipt photo / screenshot</label>
+                <input type="file" id="settleProofFile" class="agreement-file-input" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf">
+                <p id="settleProofFileName" class="agreement-file-name">No file chosen</p>
+                <label for="settlePayNotes">Notes (optional)</label>
+                <textarea id="settlePayNotes" rows="2" placeholder="Any extra detail for the agency"></textarea>
+                <p class="pay-error" id="settlePayError" hidden></p>
+            </div>
             <div class="settle-actions">
                 <button type="button" class="settle-later" id="settleBack"><i class="fas fa-arrow-left"></i> Back</button>
-                <button type="button" class="settle-go" id="settlePay"></button>
+                <button type="button" class="settle-go" id="settlePay">Submit proof</button>
             </div>
         </div>
         <div id="settleStep3" hidden>
             <div class="settle-steps settle-steps-done" id="settleSteps3"></div>
             <div class="settle-hero"><i class="fas fa-check"></i></div>
-            <h2 class="settle-sent">Payment sent</h2>
+            <h2 class="settle-sent">Proof submitted</h2>
             <p class="settle-sub settle-center" id="settleSentLead"></p>
             <div class="settle-sheet" id="settleReceipt"></div>
             <div class="settle-actions">
-                <button type="button" class="settle-later" id="settleReceiptBtn">Receipt</button>
+                <button type="button" class="settle-later" id="settleReceiptBtn">View status</button>
                 <button type="button" class="settle-go" id="settleDone">Done</button>
             </div>
         </div>
@@ -1553,41 +1633,28 @@
     <div class="pay-phone">
         <div class="pay-top">
             <button type="button" id="payBackBtn" aria-label="Back"><i class="fas fa-chevron-left"></i></button>
-            <h2 id="payTitle">Payment options</h2>
+            <h2 id="payTitle">Confirm offer</h2>
             <span class="pay-top-spacer"></span>
         </div>
         <div class="pay-steps" id="paySteps">
             <div class="pay-step" data-step="1"><span>1</span><small>Review</small></div>
-            <div class="pay-step" data-step="2"><span>2</span><small>Details</small></div>
-            <div class="pay-step" data-step="3"><span>3</span><small>Done</small></div>
+            <div class="pay-step" data-step="2"><span>2</span><small>Done</small></div>
         </div>
         <div id="payStep1">
             <div class="pay-amount-card">
-                <p>Client pays</p>
+                <p>Estimated total after the job</p>
                 <strong id="payHeroTotal"></strong>
                 <p id="payHeroMeta"></p>
             </div>
             <div class="pay-lines" id="payLines"></div>
-            <h3>Select how to pay</h3>
+            <p class="pay-lead" style="margin:12px 0 8px;">Payment is not charged now. After the job, you pay FarmEZ outside the app and upload proof. FarmEZ keeps its fee and releases wages to the agency.</p>
+            <h3>Preferred settlement later</h3>
             <div id="payMethodList"></div>
-            <button type="button" class="pay-btn" id="payContinueBtn">Continue</button>
-        </div>
-        <div id="payStep2" hidden>
-            <p class="pay-lead" id="payDetailLead"></p>
-            <div class="pay-field">
-                <label for="payAccountName">Account name</label>
-                <input id="payAccountName" type="text" autocomplete="name" placeholder="Name on the account">
-            </div>
-            <div class="pay-field">
-                <label for="payAccountRef" id="payAccountRefLabel">Mobile number</label>
-                <input id="payAccountRef" type="text" inputmode="numeric" autocomplete="off">
-            </div>
             <p class="pay-error" id="payFieldError" hidden></p>
-            <div class="pay-btn-row">
-                <button type="button" class="pay-btn pay-btn-ghost" id="payCancelBtn">Cancel</button>
-                <button type="button" class="pay-btn" id="paySubmitBtn">Pay</button>
-            </div>
+            <button type="button" class="pay-btn" id="payContinueBtn">Confirm offer</button>
+            <button type="button" class="pay-btn pay-btn-ghost" id="payCancelBtn" style="margin-top:8px;">Cancel</button>
         </div>
+        <div id="payStep2" hidden></div>
         <div id="payStep3" hidden>
             <div class="pay-success">
                 <span class="pay-dot pay-dot-a"></span>
@@ -1616,23 +1683,24 @@
 </div>
 
 <script src="js/firebase-shim.js"></script>
-<script src="js/farmez-labor-types.js?v=20261106d"></script>
+<script src="js/farmez-matching-config.js?v=20261120d"></script>
+<script src="js/farmez-labor-types.js?v=20261120b"></script>
 <script src="js/farmez-service-search.js"></script>
-<script src="js/farmez-service-autocomplete.js?v=20261104h"></script>
-<script type="module" src="js/firebase-api-bridge.js?v=20261106b"></script>
+<script src="js/farmez-service-autocomplete.js?v=20261120b"></script>
+<script type="module" src="js/firebase-api-bridge.js?v=20261120d"></script>
     <script src="js/account-status.js?v=20261106p"></script>
 <script src="js/application-support.js"></script>
 <script src="js/farmez-mock-registry.js"></script>
 <script src="js/farmez-notifications.js?v=20261028ax"></script>
 <script src="js/farmez-support-tickets.js"></script>
-<script src="js/job-request-flow.js?v=20261110z"></script>
+<script src="js/job-request-flow.js?v=20261120i"></script>
 <script src="js/farmez-analytics-range.js"></script>
 <script src="js/farmez-feature-lock.js?v=20261028aq"></script>
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/client-verified-portal.js?v=20261110z"></script>
+<script src="js/client-verified-portal.js?v=20261120j"></script>
     <script src="js/farmez-place-map.js?v=20261028aa"></script>
-    <script src="js/client-verified-dashboard.boot.js?v=20261106p"></script>
+    <script src="js/client-verified-dashboard.boot.js?v=20261120b"></script>
 </body>
 </html>

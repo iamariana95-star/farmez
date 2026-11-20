@@ -156,6 +156,26 @@
 
   const WORK_TYPE_OPTIONS = WORK_TYPE_GROUPS.flatMap((group) => group.options);
 
+  /** Maps client "type of work" options → SKILL_GROUPS labels for UI filtering. */
+  const WORK_TYPE_SKILL_GROUP = {
+    'Crop and soil management': 'Crop and soil',
+    'Harvest operations': 'Harvest',
+    'Animal husbandry': 'Animal husbandry',
+    'Pest and disease management': 'Pest and disease',
+    'Post-harvest and logistics': 'Post-harvest and logistics',
+  };
+
+  function skillGroupsForWorkType(workType) {
+    const label = WORK_TYPE_SKILL_GROUP[String(workType || '').trim()];
+    if (!label) return SKILL_GROUPS.slice();
+    const matched = SKILL_GROUPS.filter((group) => group.label === label);
+    return matched.length ? matched : SKILL_GROUPS.slice();
+  }
+
+  function skillsForWorkType(workType) {
+    return skillGroupsForWorkType(workType).flatMap((group) => group.options || []);
+  }
+
   function workTypeOptionsHtml(selected) {
     const chosen = new Set(selected || []);
     const groups = WORK_TYPE_GROUPS.map((group) => {
@@ -402,7 +422,10 @@
     SKILL_GROUPS,
     WORK_TYPE_GROUPS,
     WORK_TYPE_OPTIONS,
+    WORK_TYPE_SKILL_GROUP,
     workTypeOptionsHtml,
+    skillGroupsForWorkType,
+    skillsForWorkType,
     SERVICE_TAGS: AGENCY_JOB_TYPES,
     profileLaborSkills,
     renderJobTypeCheckboxes,

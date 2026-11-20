@@ -16,6 +16,18 @@ import {
    ═══════════════════════════════════════════ */
 
 async function createLaborRequest(data) {
+  const farmSites = Array.isArray(data.farmSites || data.farm_sites)
+    ? (data.farmSites || data.farm_sites).map((site, index) => ({
+        id: site.id || `farm-${index + 1}`,
+        name: String(site.name || `Farm ${index + 1}`).trim(),
+        location: String(site.location || site.address || "").trim(),
+        workersNeeded: Math.max(0, Number(site.workersNeeded ?? site.workers_needed ?? 0) || 0),
+        latitude: site.latitude != null ? Number(site.latitude) : (site.lat != null ? Number(site.lat) : null),
+        longitude: site.longitude != null ? Number(site.longitude) : (site.lng != null ? Number(site.lng) : null),
+      }))
+    : [];
+  const workersFromSites = farmSites.reduce((sum, site) => sum + (Number(site.workersNeeded) || 0), 0);
+  const primary = farmSites[0] || null;
   // Accept both snake_case and camelCase from portals
   return addDocument("labor_requests", {
     client_id:          data.client_id || data.clientId,
@@ -23,12 +35,16 @@ async function createLaborRequest(data) {
     work_type:          data.work_type || data.workType || "",
     skills:             data.skills || [],
     farm_category:      data.farm_category || data.farmCategory || "",
-    workers_needed:     Number(data.workers_needed || data.workersNeeded || 1),
+    workers_needed:     workersFromSites || Number(data.workers_needed || data.workersNeeded || 1),
     workers_assigned:   0,
     deployment_status:  "Not Yet Assigned",
-    location:           data.location || "",
-    latitude:           data.latitude != null ? Number(data.latitude) : null,
-    longitude:          data.longitude != null ? Number(data.longitude) : null,
+    location:           primary?.location || data.location || "",
+    farm_sites:         farmSites,
+    worker_distribution_mode: data.workerDistributionMode || data.worker_distribution_mode || "per_farm_quota",
+    latitude:           primary?.latitude != null ? Number(primary.latitude)
+                        : (data.latitude != null ? Number(data.latitude) : null),
+    longitude:          primary?.longitude != null ? Number(primary.longitude)
+                        : (data.longitude != null ? Number(data.longitude) : null),
     start_date:         data.start_date || data.startDate || null,
     end_date:           data.end_date || data.endDate || null,
     start_time:         data.start_time || data.startTime || null,

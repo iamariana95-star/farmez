@@ -4,7 +4,8 @@
  *  runtime from live Firestore data. There is no trained model and no LLM.
  *
  *  Rules and weights (must sum to 1.00). Each factor is 0–1, then scaled so
- *  the total match is 0–100%. Agency star ratings map the same way:
+ *  the total match is 0–100%. Agency star ratings ARE a criterion:
+ *    weight = 15% (DEFAULT_WEIGHTS.rating) — keep in sync with farmez-matching-config.js
  *    5 / 5 stars = 100% of the rating factor.
  *
  *    30%  Skill overlap — Jaccard similarity of request skills vs agency job types
@@ -14,8 +15,9 @@
  *    10%  Worker experience — average years of the proposed crew, not agency years
  *    15%  Agency ratings — (average stars / 5) so 5 stars = 100%
  *
- *  Agencies with a total score of 0 are still listed last. The UI highlights
- *  the top 3 closest matches. Selecting one agency locks the others.
+ *  Returns the top 10 closest agencies. Soft fallback still ranks below-threshold
+ *  crews when none clear MATCH_MIN, so the UI can show a clear message + next steps.
+ *  Selecting one agency locks the others.
  */
 
 import { db } from "./firebase-config.js";
@@ -28,14 +30,18 @@ import {
   collection, query, where, getDocs, doc, writeBatch
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 
+/** Keep rating at 15% — explicit, configurable via the weights argument. */
 const DEFAULT_WEIGHTS = {
-  skillMatch: 0.30,
-  locationProximity: 0.20,
-  workerCapacity: 0.15,
-  rateMatch: 0.10,
-  experience: 0.10,
-  rating: 0.15,
+  skillMatch: 0.30,         // 30%
+  locationProximity: 0.20,  // 20%
+  workerCapacity: 0.15,     // 15%
+  rateMatch: 0.10,          // 10%
+  experience: 0.10,         // 10%
+  rating: 0.15,             // 15% agency ratings
 };
+
+const TOP_N = 10;
+const MATCH_MIN = 0.50; // 50% as a 0–1 factor total threshold helper
 
 function haversineKm(lat1, lon1, lat2, lon2) {
   if (!lat1 || !lon1 || !lat2 || !lon2) return Infinity;
@@ -191,7 +197,7 @@ function groupByAgencyId(rows, field = "agency_id") {
   return map;
 }
 
-async function matchRequestToAgencies(requestId, weights = DEFAULT_WEIGHTS, topN = 20) {
+async function matchRequestToAgencies(requestId, weights = DEFAULT_WEIGHTS, topN = TOP_N) {
   const request  = await getLaborRequest(requestId);
   if (!request) throw new Error("Labor request not found");
 
@@ -204,6 +210,7 @@ async function matchRequestToAgencies(requestId, weights = DEFAULT_WEIGHTS, topN
   const listingsByAgency = groupByAgencyId(listings);
   const workersByAgency = groupByAgencyId(workers);
   const results = [];
+  let anyQualifiedWorker = false;
 
   for (const agency of agencies) {
     const agencyWorkers = workersByAgency.get(String(agency.id)) || [];
@@ -211,6 +218,7 @@ async function matchRequestToAgencies(requestId, weights = DEFAULT_WEIGHTS, topN
     const available = roster.length
       ? roster.filter((worker) => workerFitsRequest(worker, request)).length
       : 0;
+    if (available > 0) anyQualifiedWorker = true;
     const agencyListings = listingsByAgency.get(String(agency.id)) || [];
     const score = computeScore(request, agency, available, agencyListings, weights, roster);
     const dist = haversineKm(request.latitude, request.longitude, agency.latitude, agency.longitude);
@@ -219,12 +227,19 @@ async function matchRequestToAgencies(requestId, weights = DEFAULT_WEIGHTS, topN
       agency_name: agency.agency_name || agency.name,
       score:       score.total,
       distance_km: dist === Infinity ? null : Math.round(dist * 10) / 10,
-      breakdown:   score.breakdown
+      breakdown:   score.breakdown,
+      qualified_workers: available,
     });
   }
 
   results.sort((a, b) => b.score - a.score);
-  const top = results.slice(0, topN);
+  const qualifying = results.filter((row) => Number(row.score) >= MATCH_MIN);
+  const usedSoftFallback = qualifying.length === 0 && results.length > 0;
+  const top = (qualifying.length ? qualifying : results).slice(0, topN);
+  top.forEach((row) => {
+    row.soft_fallback = usedSoftFallback;
+    row.no_qualified_workers = !anyQualifiedWorker;
+  });
 
   const oldMatches = await getMatchesForRequest(requestId);
   const batch = writeBatch(db);
@@ -239,12 +254,25 @@ async function matchRequestToAgencies(requestId, weights = DEFAULT_WEIGHTS, topN
       client_id: request.client_id || null,
       compatibility_score: row.score,
       match_rank: i + 1,
+      soft_fallback: !!row.soft_fallback,
     });
   });
   await batch.commit();
 
-  if (top.length > 0) {
+  if (top.length > 0 && !usedSoftFallback) {
     await updateLaborRequest(requestId, { status: "Agencies Matched" });
+  } else if (top.length > 0 && usedSoftFallback) {
+    await updateLaborRequest(requestId, {
+      status: "Matching Agencies",
+      match_note: anyQualifiedWorker
+        ? "No agency cleared the 50% match floor. Showing the closest crews as a fallback."
+        : "No workers currently satisfy this request. Showing the closest agencies as a fallback.",
+    });
+  } else {
+    await updateLaborRequest(requestId, {
+      status: "Matching Agencies",
+      match_note: "No verified agencies or workers could be ranked for this request yet.",
+    });
   }
 
   return top;
@@ -270,6 +298,8 @@ async function rematchAllOpenRequests(weights = DEFAULT_WEIGHTS) {
 
 export {
   DEFAULT_WEIGHTS,
+  TOP_N,
+  MATCH_MIN,
   haversineKm,
   skillScore,
   locationScore,

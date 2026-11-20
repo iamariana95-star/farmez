@@ -77,10 +77,10 @@
     [FLOW.OFFER_PENDING]: 'Offer Pending',
     [FLOW.OFFER_CONFIRMED]: 'Offer Confirmed',
     [FLOW.WORKERS_CONFIRMED]: 'Workers Confirmed',
-    [FLOW.AGENCY_APPROVED]: 'Approved / Awaiting Agreement',
-    [FLOW.CONTRACT_PENDING]: 'Waiting for Client Confirmation',
+    [FLOW.AGENCY_APPROVED]: 'Approved — Ready to Deploy',
+    [FLOW.CONTRACT_PENDING]: 'Ready to Deploy',
     [FLOW.REVISION_REQUESTED]: 'Revision Requested',
-    [FLOW.AGREEMENT_CONFIRMED]: 'Agreement Confirmed',
+    [FLOW.AGREEMENT_CONFIRMED]: 'Ready to Deploy',
     [FLOW.WORKERS_DEPLOYED]: 'Workers Deployed',
     [FLOW.JOB_IN_PROGRESS]: 'Active',
     [FLOW.JOB_COMPLETED]: 'Completed',
@@ -574,8 +574,8 @@
 
   function getAgencyLabel(flowStatus, underReview) {
     if (flowStatus === FLOW.REQUEST_SENT && underReview) return 'Under Review';
-    if (flowStatus === FLOW.CONTRACT_PENDING) return 'Contract Uploaded';
-    if (flowStatus === FLOW.AGREEMENT_CONFIRMED) return 'Deploy Workers';
+    if (flowStatus === FLOW.CONTRACT_PENDING) return 'Ready to Deploy';
+    if (flowStatus === FLOW.AGREEMENT_CONFIRMED) return 'Ready to Deploy';
     return AGENCY_LABELS[flowStatus] || flowStatus;
   }
 
@@ -684,6 +684,8 @@
       farmCategory: legacy.farmCategory || legacy.workType || 'General Agriculture',
       skills: legacy.skills || [],
       location: legacy.location || '',
+      farmSites: Array.isArray(legacy.farmSites) ? legacy.farmSites : (Array.isArray(legacy.farm_sites) ? legacy.farm_sites : []),
+      workerDistributionMode: legacy.workerDistributionMode || legacy.worker_distribution_mode || 'per_farm_quota',
       workersNeeded: legacy.workersNeeded || 1,
       startDate: legacy.startDate || legacy.dateNeeded || '',
       endDate: legacy.endDate || '',
@@ -746,6 +748,8 @@
       skills: job.skills || [],
       experienceYears: Number(job.experienceYears) || 0,
       location: job.location,
+      farmSites: Array.isArray(job.farmSites) ? job.farmSites : (Array.isArray(job.farm_sites) ? job.farm_sites : []),
+      workerDistributionMode: job.workerDistributionMode || job.worker_distribution_mode || 'per_farm_quota',
       workersNeeded: job.workersNeeded || 1,
       startDate: job.startDate || job.dateNeeded || '',
       endDate: job.endDate || '',
@@ -829,6 +833,8 @@
     if (flow.hourlyRate) job.hourlyRate = Number(flow.hourlyRate);
     if (flow.workType) job.workType = flow.workType;
     if (Array.isArray(flow.skills) && flow.skills.length) job.skills = flow.skills;
+    if (Array.isArray(flow.farmSites) && flow.farmSites.length) job.farmSites = flow.farmSites;
+    if (flow.workerDistributionMode) job.workerDistributionMode = flow.workerDistributionMode;
     if (flow.endDate) job.endDate = flow.endDate;
     if (flow.startTime) job.startTime = flow.startTime;
     if (flow.endTime) job.endTime = flow.endTime;
@@ -863,7 +869,11 @@
       durationWeeks: job.durationWeeks,
       agencyContactPerson: dep.agencyContactPerson || flow.agencyName,
       agencyContactPhone: dep.agencyContactPhone || '',
+      agencyOfficeAddress: dep.agencyOfficeAddress || '',
+      agencyPayoutNotes: dep.agencyPayoutNotes || '',
       workerTracks: Array.isArray(dep.workerTracks) ? dep.workerTracks : [],
+      siteAssignments: Array.isArray(dep.siteAssignments) ? dep.siteAssignments : [],
+      farmSites: Array.isArray(flow.farmSites) ? flow.farmSites : (Array.isArray(job.farmSites) ? job.farmSites : []),
     };
 
     return job;
@@ -881,6 +891,8 @@
       skills: flow.skills || [],
       experienceYears: Number(flow.experienceYears) || 0,
       location: flow.location,
+      farmSites: Array.isArray(flow.farmSites) ? flow.farmSites : [],
+      workerDistributionMode: flow.workerDistributionMode || 'per_farm_quota',
       workersNeeded: flow.workersNeeded,
       hourlyRate: flow.hourlyRate,
       dateNeeded: flow.dateNeeded || flow.startDate,
@@ -960,9 +972,9 @@
 
   function approveRequest(record) {
     setFlowStatus(record, FLOW.AGENCY_APPROVED, {
-      clientMessage: 'The agency approved your request. Confirm them so they can release the contract.',
+      clientMessage: 'The agency approved your request. Confirm them so they can deploy workers. Sign the paperwork face to face, then upload the signed scan in Contract Vault.',
     });
-    addMessage(record, 'system', 'Agency approved this request. The client confirms next, then the agency releases the contract.');
+    addMessage(record, 'system', 'Agency approved this request. After the client confirms, the agency can deploy workers. Contracts are signed in person and uploaded as scans.');
     return record;
   }
 
@@ -971,9 +983,9 @@
       throw new Error('The agency has not approved this request yet.');
     }
     setFlowStatus(record, FLOW.OFFER_CONFIRMED, {
-      clientMessage: 'You confirmed this agency. They will release the contract next.',
+      clientMessage: 'You confirmed this agency. They can deploy workers. Sign the paperwork face to face, then upload the signed scan in Contract Vault.',
     });
-    addMessage(record, 'system', 'Client confirmed the agency. The agency can release the contract.');
+    addMessage(record, 'system', 'Client confirmed the agency. The agency can deploy workers. Upload the signed contract scan in Contract Vault after in-person signing.');
     return record;
   }
 
@@ -1035,6 +1047,7 @@
   function contractUploadAllowed(record) {
     if (!record) return false;
     return [
+      FLOW.AGENCY_APPROVED,
       FLOW.OFFER_CONFIRMED,
       FLOW.WORKERS_CONFIRMED,
       FLOW.CONTRACT_PENDING,
@@ -1048,6 +1061,18 @@
     ].includes(record.flowStatus);
   }
 
+  function canDeployWorkers(record) {
+    if (!record) return false;
+    return [
+      FLOW.AGENCY_APPROVED,
+      FLOW.OFFER_CONFIRMED,
+      FLOW.WORKERS_CONFIRMED,
+      FLOW.CONTRACT_PENDING,
+      FLOW.REVISION_REQUESTED,
+      FLOW.AGREEMENT_CONFIRMED,
+    ].includes(record.flowStatus);
+  }
+
   function declineRequest(record, reason) {
     record.declineReason = reason;
     record.clientMessage = 'Agency declined your request. You may select another matched agency.';
@@ -1058,12 +1083,25 @@
 
   function uploadContract(record, payload) {
     if (!contractUploadAllowed(record)) {
-      throw new Error('This request is not ready for a contract yet.');
+      throw new Error('Approve the request first, then upload the signed contract scan after face-to-face signing.');
     }
     const fileName = String(payload?.fileName || '').trim();
     const fileData = String(payload?.fileData || '');
     if (!fileName || !fileData.startsWith('data:')) {
-      throw new Error('Choose a contract file to upload.');
+      throw new Error('Choose a signed contract photo or PDF to upload.');
+    }
+    const party = payload?.uploadedBy === 'client' ? 'client' : 'agency';
+    const uploadedDate = new Date().toISOString();
+    const priorUploads = Array.isArray(record.contract?.uploads) ? record.contract.uploads.slice() : [];
+    if (record.contract?.fileName && record.contract?.fileData) {
+      priorUploads.push({
+        party: record.contract.uploadedBy || 'agency',
+        fileName: record.contract.fileName,
+        fileData: record.contract.fileData,
+        mimeType: record.contract.mimeType || '',
+        notes: record.contract.notes || '',
+        uploadedDate: record.contract.uploadedDate || '',
+      });
     }
     record.contract = {
       id: record.contract?.id || uid('ctr'),
@@ -1076,21 +1114,22 @@
       mimeType: payload.mimeType || '',
       contractType: payload.contractType || CONTRACT_TYPES[0],
       notes: payload.notes || '',
-      uploadedDate: new Date().toISOString(),
-      status: 'Pending Client Review',
+      uploadedDate,
+      uploadedBy: party,
+      status: 'Signed scan on file',
+      uploads: priorUploads.slice(-8),
       eSign: {},
     };
-    const keepLater = [
-      FLOW.WORKERS_DEPLOYED,
-      FLOW.JOB_IN_PROGRESS,
-      FLOW.EXTENSION_PENDING,
-      FLOW.JOB_COMPLETED,
-      FLOW.RATED_ARCHIVED,
-    ].includes(record.flowStatus);
-    if (!keepLater) record.flowStatus = FLOW.CONTRACT_PENDING;
-    record.clientMessage = 'The agency released the contract. Open this job or Contract Vault to review it and agree.';
+    // Vault upload must not block deploy — keep the current job-flow status.
+    record.clientMessage = party === 'client'
+      ? 'You uploaded a signed contract scan. The agency can also upload their copy in Contract Vault.'
+      : 'The agency uploaded a signed contract scan. You can also upload your copy in Contract Vault.';
     upsertFlow(record);
-    return addMessage(record, 'system', `Agency released the contract (${record.contract.contractType}). The client can review and agree.`);
+    return addMessage(
+      record,
+      'system',
+      `${party === 'client' ? 'Client' : 'Agency'} uploaded a signed contract scan (${record.contract.contractType}). Signing stays face to face — FarmEZ only stores the document.`
+    );
   }
 
   function contractFileHtml(contract) {
@@ -1133,82 +1172,21 @@
     return record;
   }
 
-  function signContract(record, payload) {
-    const party = payload.party === 'agency' ? 'agency' : 'client';
-    const signerName = String(payload.signerName || '').trim();
-    if (!signerName) throw new Error('Type the signer’s full name to e-sign.');
-    if (!record.contract) {
-      throw new Error('No agreement is on file yet.');
-    }
-    record.contract.eSign = record.contract.eSign || {};
-    record.contract.eSign[party] = {
-      name: signerName,
-      signedAt: new Date().toISOString(),
-    };
-    addMessage(record, 'system', `${party === 'agency' ? 'Agency' : 'Client'} e-signed the agreement as ${signerName}.`);
-    return upsertFlow(record);
+  function signContract() {
+    throw new Error('E-sign is disabled. Sign the contract face to face, then upload a photo or scan in Contract Vault.');
   }
 
   function bothPartiesSigned(record) {
-    const es = record?.contract?.eSign || {};
-    return !!(es.client?.name && es.agency?.name);
+    return !!(record?.contract?.fileName);
   }
 
   function finalizeIfFullySigned(record) {
-    if (!bothPartiesSigned(record)) return upsertFlow(record);
-    if (record.contract) record.contract.status = 'Fully Signed';
-    const beforeConfirm = [
-      FLOW.REQUEST_SENT,
-      FLOW.WAITING,
-      FLOW.OFFER_PENDING,
-    ].includes(record.flowStatus);
-    if (beforeConfirm) {
-      record.clientMessage = 'Both parties e-signed the agreement. Confirm the offer to continue.';
-      addMessage(record, 'system', 'Both parties e-signed the agreement before the offer was confirmed.');
-      return upsertFlow(record);
-    }
-    const workersOnJob = Number(record.deployment?.workersAssigned) > 0
-      && record.deployment?.status
-      && record.deployment.status !== 'not_assigned';
-    if (workersOnJob && record.flowStatus !== FLOW.JOB_COMPLETED && record.flowStatus !== FLOW.JOB_IN_PROGRESS) {
-      setFlowStatus(record, FLOW.WORKERS_DEPLOYED);
-      record.clientMessage = 'Agreement fully e-signed. Assigned workers stay on this job.';
-      addMessage(record, 'system', 'Both parties e-signed the agreement.');
-      return upsertFlow(record);
-    }
-    if (record.flowStatus === FLOW.JOB_IN_PROGRESS || record.flowStatus === FLOW.JOB_COMPLETED) {
-      record.clientMessage = 'Agreement fully e-signed.';
-      addMessage(record, 'system', 'Both parties e-signed the agreement.');
-      return upsertFlow(record);
-    }
-    setFlowStatus(record, FLOW.AGREEMENT_CONFIRMED);
-    record.clientMessage = 'Agreement fully e-signed.';
-    addMessage(record, 'system', 'Both parties e-signed the agreement.');
+    if (record?.contract?.fileName) record.contract.status = 'Signed scan on file';
     return upsertFlow(record);
   }
 
-  function confirmAgreement(record, payload) {
-    const signerName = String(payload?.signerName || '').trim();
-    if (!signerName) throw new Error('Type your full name to e-sign the agreement.');
-    signContract(record, { party: 'client', signerName });
-    const latest = (record.id && load().find((flow) => flow.id === record.id)) || record;
-    latest.contract = latest.contract || record.contract;
-    if (latest.contract) {
-      latest.contract.eSign = latest.contract.eSign || {};
-      latest.contract.eSign.client = record.contract?.eSign?.client || { name: signerName, signedAt: new Date().toISOString() };
-      latest.contract.status = 'Client Agreed';
-    }
-    const alreadyWorking = [
-      FLOW.WORKERS_DEPLOYED,
-      FLOW.JOB_IN_PROGRESS,
-      FLOW.JOB_COMPLETED,
-      FLOW.EXTENSION_PENDING,
-    ].includes(latest.flowStatus);
-    if (!alreadyWorking) latest.flowStatus = FLOW.AGREEMENT_CONFIRMED;
-    latest.clientMessage = 'You agreed to the contract. The agency can deploy the workers.';
-    upsertFlow(latest);
-    addMessage(latest, 'system', `Client agreed to the contract as ${signerName}. The agency can deploy the workers.`);
-    return latest;
+  function confirmAgreement() {
+    throw new Error('E-sign is disabled. Sign face to face with the agency, then upload the signed scan in Contract Vault.');
   }
 
   function canTerminateArrangement(record) {
@@ -1376,6 +1354,7 @@
 
   function deployWorkers(record, payload) {
     const workerIds = payload.workerIds || [];
+    const siteAssignments = Array.isArray(payload.siteAssignments) ? payload.siteAssignments : [];
     const workerTracks = Array.isArray(payload.workerTracks) && payload.workerTracks.length
       ? payload.workerTracks
       : workerIds.map((id) => ({
@@ -1383,16 +1362,20 @@
         name: String(id),
         status: 'Scheduled',
         note: '',
+        siteId: null,
         updatedAt: new Date().toISOString(),
       }));
     record.deployment = {
       workersAssigned: payload.workersAssigned || 0,
       workerIds,
+      siteAssignments,
       startDate: payload.startDate || record.startDate,
       endDate: payload.endDate || '',
       status: payload.scheduledOnly ? 'scheduled' : 'deployed',
       agencyContactPerson: payload.agencyContactPerson || '',
       agencyContactPhone: payload.agencyContactPhone || '',
+      agencyOfficeAddress: payload.agencyOfficeAddress || '',
+      agencyPayoutNotes: payload.agencyPayoutNotes || '',
       workerTracks,
     };
     setFlowStatus(record, FLOW.WORKERS_DEPLOYED);
@@ -1433,12 +1416,28 @@
 
   const SERVICE_FEE_RATE = 0.10;
   const PAY_METHOD_LABELS = {
+    external_transfer: 'External transfer (app / bank)',
+    pay_in_person: 'Pay at agency (in person)',
+    // Legacy labels kept for older settlement records
     gcash: 'GCash',
     maya: 'Maya',
+    cash: 'Cash',
+    bank: 'Bank transfer',
     bdo: 'BDO',
     bpi: 'BPI',
     pnb: 'PNB',
     metrobank: 'Metrobank',
+  };
+
+  /** FarmEZ receives the full payment; fee is kept and agency net is released after verification. */
+  const FARMEZ_PAYMENT_DETAILS = {
+    accountName: 'FarmEZ Platform',
+    gcashName: 'FarmEZ Payments',
+    gcashNumber: '0917 000 0000',
+    bankName: 'BDO',
+    bankAccountName: 'FarmEZ Inc.',
+    bankAccountNumber: '0012 3456 7890',
+    instructions: 'Pay the full amount to FarmEZ using your own GCash, Maya, or bank app. Do not use in-app checkout — copy these details in your external app. After you pay, upload a photo or screenshot of the receipt with the transaction reference.',
   };
 
   function settlementDayCount(record) {
@@ -1460,6 +1459,7 @@
     const agreed = record?.clientPayment || {};
     const feeRate = Number.isFinite(Number(agreed.feeRate)) ? Number(agreed.feeRate) : SERVICE_FEE_RATE;
     const fee = Math.round(wages * feeRate);
+    const total = wages + fee;
     const method = String(agreed.method || record?.settlement?.method || '');
     return {
       workers,
@@ -1468,11 +1468,14 @@
       wages,
       fee,
       feeRate,
-      total: wages + fee,
+      total,
+      agencyNet: wages,
+      platformShare: fee,
       method,
       methodLabel: agreed.methodLabel || record?.settlement?.methodLabel || PAY_METHOD_LABELS[method] || '',
       payerName: agreed.payerName || record?.settlement?.payerName || '',
       referenceMask: agreed.referenceMask || record?.settlement?.referenceMask || '',
+      paymentDetails: FARMEZ_PAYMENT_DETAILS,
     };
   }
 
@@ -1521,49 +1524,115 @@
     const settlement = record?.settlement;
     if (!settlement?.ownerConfirmedAt) throw new Error('Confirm completion before paying.');
     if (settlement.paidAt || settlement.status === 'paid' || settlement.status === 'confirmed' || settlement.status === 'awaiting_agency') {
-      throw new Error('This payment was already sent.');
+      throw new Error('This payment was already submitted.');
     }
-    const method = String(payload?.method || settlement.method || '');
-    if (!method) throw new Error('Choose the agreed payment method.');
+    let method = String(payload?.method || settlement.method || '').trim();
+    if (method === 'gcash' || method === 'maya' || method === 'bank' || method === 'bdo' || method === 'bpi' || method === 'pnb' || method === 'metrobank') {
+      method = 'external_transfer';
+    }
+    if (method === 'cash') method = 'pay_in_person';
+    if (method !== 'external_transfer' && method !== 'pay_in_person') {
+      throw new Error('Choose how you paid: external transfer or pay at the agency.');
+    }
+    const transactionRef = String(payload?.transactionRef || '').trim();
+    if (transactionRef.length < 4) throw new Error('Enter the transaction reference number from your receipt.');
+    const proofData = String(payload?.proof?.fileData || payload?.fileData || '');
+    const proofName = String(payload?.proof?.fileName || payload?.fileName || '').trim();
+    if (!proofData.startsWith('data:') || !proofName) {
+      throw new Error('Upload a photo or screenshot of your payment receipt.');
+    }
+    const quote = settlementQuote(record);
+    settlement.wages = settlement.wages ?? quote.wages;
+    settlement.fee = settlement.fee ?? quote.fee;
+    settlement.feeRate = settlement.feeRate ?? quote.feeRate;
+    settlement.total = settlement.total ?? quote.total;
+    settlement.agencyNet = settlement.wages;
+    settlement.platformShare = settlement.fee;
     settlement.method = method;
-    settlement.methodLabel = payload?.methodLabel || PAY_METHOD_LABELS[method] || settlement.methodLabel || method;
-    if (payload?.payerName) settlement.payerName = payload.payerName;
-    if (payload?.referenceMask) settlement.referenceMask = payload.referenceMask;
+    settlement.methodLabel = payload?.methodLabel || PAY_METHOD_LABELS[method] || method;
+    settlement.transactionRef = transactionRef;
+    settlement.payerName = String(payload?.payerName || settlement.payerName || '').trim();
+    settlement.notes = String(payload?.notes || '').trim();
+    settlement.proof = {
+      fileName: proofName,
+      fileData: proofData,
+      mimeType: payload?.proof?.mimeType || payload?.mimeType || '',
+      uploadedAt: new Date().toISOString(),
+    };
+    settlement.receipt = null;
     settlement.paidAt = new Date().toISOString();
     settlement.status = 'awaiting_agency';
-    settlementNote(record, `Farm owner paid with ${settlement.methodLabel}. Waiting for the agency to confirm.`);
+    settlementNote(
+      record,
+      `Farm owner submitted proof (${settlement.methodLabel}, ref ${transactionRef}). FarmEZ receives ₱${Number(settlement.total || 0).toLocaleString('en-PH')}; after verify, agency gets ₱${Number(settlement.agencyNet || 0).toLocaleString('en-PH')} and FarmEZ keeps ₱${Number(settlement.platformShare || 0).toLocaleString('en-PH')}.`
+    );
     return upsertFlow(record);
   }
 
   function confirmAgencyPayment(record) {
-    const settlement = record?.settlement;
-    if (!settlement || settlement.status !== 'awaiting_agency') throw new Error('The farm owner has not paid yet.');
-    settlement.agencyConfirmedAt = new Date().toISOString();
-    settlement.status = 'confirmed';
-    settlementNote(record, 'Agency confirmed the payment.');
-    return upsertFlow(record);
+    return verifyAndReleasePayment(record);
   }
 
   function issueReceipt(record) {
     const settlement = record?.settlement;
-    if (!settlement?.agencyConfirmedAt) throw new Error('Confirm the payment before issuing a receipt.');
+    if (!settlement) throw new Error('No payment on file.');
+    if (settlement.status === 'awaiting_agency' && !settlement.agencyConfirmedAt) {
+      return verifyAndReleasePayment(record);
+    }
+    if (!settlement.agencyConfirmedAt) throw new Error('Verify the payment before issuing a receipt.');
     if (!settlement.receipt) {
-      const stamp = new Date();
-      const tail = String(record.id || record.jobId || 'JOB').replace(/[^a-z0-9]/gi, '').slice(-6).toUpperCase() || 'JOB';
-      settlement.receipt = {
-        id: `FEZ-${stamp.getFullYear()}${String(stamp.getMonth() + 1).padStart(2, '0')}${String(stamp.getDate()).padStart(2, '0')}-${tail}`,
-        issuedAt: stamp.toISOString(),
-        total: settlement.total,
-        wages: settlement.wages,
-        fee: settlement.fee,
-        methodLabel: settlement.methodLabel,
-        jobTitle: record.jobTitle || '',
-        clientName: record.clientName || '',
-        agencyName: record.agencyName || '',
-      };
+      settlement.receipt = buildSettlementReceipt(record, settlement);
       settlementNote(record, `Receipt ${settlement.receipt.id} issued.`);
     }
     settlement.status = 'paid';
+    return upsertFlow(record);
+  }
+
+  function buildSettlementReceipt(record, settlement) {
+    const stamp = new Date();
+    const tail = String(record.id || record.jobId || 'JOB').replace(/[^a-z0-9]/gi, '').slice(-6).toUpperCase() || 'JOB';
+    return {
+      id: `FEZ-${stamp.getFullYear()}${String(stamp.getMonth() + 1).padStart(2, '0')}${String(stamp.getDate()).padStart(2, '0')}-${tail}`,
+      issuedAt: stamp.toISOString(),
+      total: settlement.total,
+      wages: settlement.wages,
+      fee: settlement.fee,
+      agencyNet: settlement.agencyNet ?? settlement.wages,
+      platformShare: settlement.platformShare ?? settlement.fee,
+      methodLabel: settlement.methodLabel,
+      transactionRef: settlement.transactionRef || '',
+      jobTitle: record.jobTitle || '',
+      clientName: record.clientName || '',
+      agencyName: record.agencyName || '',
+    };
+  }
+
+  /** Agency verifies proof once: FarmEZ fee kept, agency net released, receipt issued. */
+  function verifyAndReleasePayment(record) {
+    const settlement = record?.settlement;
+    if (!settlement || settlement.status !== 'awaiting_agency') {
+      throw new Error('The farm owner has not submitted payment proof yet.');
+    }
+    if (!settlement.proof?.fileData && !settlement.transactionRef) {
+      throw new Error('Payment proof is missing. Ask the farm owner to upload a receipt.');
+    }
+    const now = new Date().toISOString();
+    settlement.agencyNet = settlement.agencyNet ?? settlement.wages;
+    settlement.platformShare = settlement.platformShare ?? settlement.fee;
+    settlement.agencyConfirmedAt = now;
+    settlement.releasedAt = now;
+    settlement.release = {
+      platformShare: settlement.platformShare,
+      agencyNet: settlement.agencyNet,
+      releasedAt: now,
+      verifiedBy: 'agency',
+    };
+    if (!settlement.receipt) settlement.receipt = buildSettlementReceipt(record, settlement);
+    settlement.status = 'paid';
+    settlementNote(
+      record,
+      `Agency verified proof and released payment. FarmEZ kept ₱${Number(settlement.platformShare || 0).toLocaleString('en-PH')}; agency received ₱${Number(settlement.agencyNet || 0).toLocaleString('en-PH')}. Receipt ${settlement.receipt.id}.`
+    );
     return upsertFlow(record);
   }
 
@@ -1640,6 +1709,7 @@
     confirmClientOffer,
     confirmWorkersAvailable,
     contractUploadAllowed,
+    canDeployWorkers,
     declineRequest,
     uploadContract,
     contractFileHtml,
@@ -1666,6 +1736,9 @@
     recordOwnerPayment,
     confirmAgencyPayment,
     issueReceipt,
+    verifyAndReleasePayment,
+    FARMEZ_PAYMENT_DETAILS,
+    SERVICE_FEE_RATE,
     PAY_METHOD_LABELS,
     rateAgency,
     cancelClientRequest,
