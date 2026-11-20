@@ -2189,6 +2189,10 @@
       </div>
       <p style="color:var(--sage);margin-bottom:14px;font-size:0.9rem;">Select why this application is being declined:</p>
       <div id="declineReasonList"></div>
+      <div class="form-group" style="margin:14px 0 0;">
+        <label for="declineReasonNotes" style="display:block;font-size:0.85rem;font-weight:600;color:var(--pine);margin-bottom:6px;">Additional explanation <span style="font-weight:400;color:var(--sage);">(optional)</span></label>
+        <textarea id="declineReasonNotes" rows="3" maxlength="1000" placeholder="Add any extra details the applicant should know…" style="width:100%;resize:vertical;min-height:72px;padding:10px 12px;border:1px solid #e8f0e4;border-radius:12px;font:inherit;"></textarea>
+      </div>
       <div class="review-footer">
         <button type="button" class="btn btn-secondary" onclick="closeDeclineModal()">Cancel</button>
         <button type="button" class="btn btn-danger" onclick="confirmDeclineReason()">
@@ -2210,7 +2214,7 @@
   <script src="js/farmez-service-search.js"></script>
   <script src="js/admin-analytics.js"></script>
   <script src="js/admin-extended-views.js?v=20261106e"></script>
-  <script src="js/admin-dashboard.boot.js?v=20261002s"></script>
+  <script src="js/admin-dashboard.boot.js?v=20261120a"></script>
 </body>
 
 </html>

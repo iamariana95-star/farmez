@@ -172,9 +172,16 @@
     </div>`;
   }
 
-  function declineReasonBanner(reason) {
-    if (!reason) return '';
-    return `<div class="decline-reason-banner"><strong><i class="fas fa-exclamation-triangle"></i> Decline reason:</strong> ${escapeHtml(reason)}</div>`;
+  function declineReasonBanner(reason, notes) {
+    if (!reason && !notes) return '';
+    const reasonText = String(reason || '');
+    // Avoid duplicating notes when rejection_reason already includes the appended explanation.
+    const notesText = String(notes || '').trim();
+    const alreadyIncluded = notesText && reasonText.includes(notesText);
+    const extra = notesText && !alreadyIncluded
+      ? `<br><span style="font-weight:500;">Additional explanation:</span> ${escapeHtml(notesText)}`
+      : '';
+    return `<div class="decline-reason-banner"><strong><i class="fas fa-exclamation-triangle"></i> Decline reason:</strong> ${escapeHtml(reasonText || '—')}${extra}</div>`;
   }
 
   function filterUsers(type, statusKey) {
@@ -465,7 +472,7 @@
     const areaText = area || (d.latitude && d.longitude ? 'Looking up the pinned office…' : '—');
 
     return `
-      ${declineReasonBanner(d.rejection_reason)}
+      ${declineReasonBanner(d.rejection_reason, d.rejection_notes)}
       <div class="review-summary-head">
         <div><span class="section-label">Agency Review</span><h2>${escapeHtml(d.name || d.agency_name || '')}</h2></div>
         ${statusBadge(accountStatus(d))}
@@ -502,8 +509,9 @@
   }
 
   function buildClientReviewHtml(d) {
+    const residential = d.residential_address || d.residentialAddress || '';
     return `
-      ${declineReasonBanner(d.rejection_reason)}
+      ${declineReasonBanner(d.rejection_reason, d.rejection_notes)}
       <div class="review-summary-head">
         <div><span class="section-label">Client Background Check</span><h2>${escapeHtml(d.name)}</h2></div>
         ${statusBadge(accountStatus(d))}
@@ -511,14 +519,15 @@
       <div class="info-grid">
         <div class="info-card"><strong>Email</strong><p>${escapeHtml(d.email || '—')}</p></div>
         <div class="info-card"><strong>Phone</strong><p>${escapeHtml(reviewPhone(d))}</p></div>
-        <div class="info-card"><strong>Farm location</strong><p>${escapeHtml(d.farm_location || '—')}</p><p style="font-size:12px;color:#6f9a7c;margin-top:4px;">${d.latitude && d.longitude ? escapeHtml(d.latitude + ', ' + d.longitude) : 'No map pin'}</p></div>
+        <div class="info-card"><strong>Residential address</strong><p>${escapeHtml(residential || '—')}</p><p style="font-size:12px;color:#6f9a7c;margin-top:4px;">Contact address only — not a verified farm location</p></div>
         <div class="info-card"><strong>Registered</strong><p>${escapeHtml(d.created_at || '—')}</p></div>
       </div>
-      <p style="font-size:13px;color:#1c3a2b;margin:8px 0 12px;">Confirm the name on the government ID matches this client, and that the selfie shows the same person holding that ID.</p>
+      <p style="font-size:13px;color:#1c3a2b;margin:8px 0 12px;">Confirm the name on the government ID matches this client, that the selfie shows the same person holding that ID, and review the land/farm title or supporting document.</p>
       <h4 class="review-subhead">Submitted documents</h4>
       <div class="doc-preview-grid">
         ${documentPreview(d.id_document, 'Government ID')}
         ${documentPreview(d.selfie_document, 'Selfie holding the ID')}
+        ${documentPreview(d.title_document, 'Land / farm title or supporting document')}
       </div>
       ${renderAdminChatBlock(d, 'client')}`;
   }
@@ -627,6 +636,8 @@
         `<label class="decline-option"><input type="radio" name="declineReason" value="${escapeHtml(reason)}" ${i === 0 ? 'checked' : ''}><span>${escapeHtml(reason)}</span></label>`
       ).join('');
     }
+    const notesEl = document.getElementById('declineReasonNotes');
+    if (notesEl) notesEl.value = '';
     document.getElementById('declineReasonModal')?.classList.add('open');
   }
 
@@ -643,14 +654,15 @@
       alert('Select a decline reason');
       return;
     }
-    submitReject(pendingReject.id, pendingReject.type, reason);
+    const notes = document.getElementById('declineReasonNotes')?.value?.trim() || '';
+    submitReject(pendingReject.id, pendingReject.type, reason, notes);
     closeDeclineModal();
   }
   window.confirmDeclineReason = confirmDeclineReason;
 
-  async function submitReject(id, type, reason) {
+  async function submitReject(id, type, reason, notes) {
     try {
-      await farmezAPI.adminRejectUser(id, type, reason);
+      await farmezAPI.adminRejectUser(id, type, reason, notes);
       closeReview();
       await fetchUsers();
       updateBadges();

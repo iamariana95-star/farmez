@@ -171,7 +171,9 @@ function persistClientSession(user, email) {
   const status = normalizeAccountStatus(user.status, user.is_verified);
   const name = user.full_name || user.fullName || user.name || 'Client';
   const phone = user.contact || user.contact_number || user.phone || '';
-  const farm = user.farm_location || user.farmLocation || user.location || '';
+  const residential = user.residential_address || user.residentialAddress || '';
+  // farm_location is for farm/job sites only — never copy residential address into it
+  const farm = user.farm_location || user.farmLocation || '';
   const record = {
     id: user.id,
     name,
@@ -180,8 +182,11 @@ function persistClientSession(user, email) {
     email: email || user.email || '',
     contact: phone,
     contact_number: phone,
+    residential_address: residential,
+    residentialAddress: residential,
     farm_location: farm,
     farmLocation: farm,
+    title_document: user.title_document || user.titleDocument || '',
     is_verified: status === 'approved' ? true : (user.is_verified || false),
     status
   };

@@ -81,8 +81,9 @@ try {
     } else {
         $stmt = $pdo->prepare(
             'SELECT c.id, c.full_name AS name, c.email, c.contact AS phone, c.farm_location,
-                    c.id_document, c.agency_id, c.latitude, c.longitude, c.is_verified, c.status,
-                    c.rejection_reason, c.created_at, a.agency_name AS linked_agency_name
+                    c.residential_address, c.id_document, c.selfie_document, c.title_document,
+                    c.agency_id, c.latitude, c.longitude, c.is_verified, c.status,
+                    c.rejection_reason, c.rejection_notes, c.created_at, a.agency_name AS linked_agency_name
              FROM clients c
              LEFT JOIN agencies a ON a.id = c.agency_id
              WHERE c.id = :id LIMIT 1'
@@ -103,9 +104,14 @@ try {
         $row['status'] = 'needs_resubmission';
     }
     $row['rejection_reason'] = $row['rejection_reason'] ?? null;
+    $row['rejection_notes'] = $row['rejection_notes'] ?? null;
     $row['id_document'] = adminNormalizeUploadPath($row['id_document'] ?? null);
     if ($type === 'agency') {
         $row['clearance_document'] = adminNormalizeUploadPath($row['clearance_document'] ?? null);
+    } else {
+        $row['residential_address'] = $row['residential_address'] ?? null;
+        $row['selfie_document'] = adminNormalizeUploadPath($row['selfie_document'] ?? null);
+        $row['title_document'] = adminNormalizeUploadPath($row['title_document'] ?? null);
     }
 
     if ($type === 'agency') {

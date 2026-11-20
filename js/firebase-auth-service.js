@@ -407,7 +407,7 @@ async function registerAgency({ agencyName, contactNumber, email, password, serv
 
 /* ─── Register Client ─── */
 
-async function registerClient({ fullName, contact, email, password, farmLocation, idDocument, selfieDocument, latitude, longitude }) {
+async function registerClient({ fullName, contact, email, password, residentialAddress, farmLocation, idDocument, selfieDocument, titleDocument, latitude, longitude }) {
   try {
   const emailNorm = normalizeEmail(email);
   const user = await ensureAuthUser(emailNorm, password);
@@ -416,28 +416,36 @@ async function registerClient({ fullName, contact, email, password, farmLocation
     try { await updateProfile(user, { displayName: String(fullName) }); } catch (e) {}
   }
 
-  const [idDocUrl, selfieUrl] = await Promise.all([
+  const [idDocUrl, selfieUrl, titleUrl] = await Promise.all([
     uploadFile(idDocument, "clients/id_docs"),
-    selfieDocument ? uploadFile(selfieDocument, "clients/selfie_docs") : Promise.resolve("")
+    selfieDocument ? uploadFile(selfieDocument, "clients/selfie_docs") : Promise.resolve(""),
+    titleDocument ? uploadFile(titleDocument, "clients/title_docs") : Promise.resolve("")
   ]);
+
+  // Residential address is contact info only — never treated as verified farm location.
+  // farm_location stays empty until the client sets a farm site later (e.g. job posting).
+  const address = String(residentialAddress || "").trim();
 
   const data = {
     uid,
-    full_name:        fullName,
+    full_name:             fullName,
     contact,
-    email:            emailNorm,
-    farm_location:    farmLocation,
-    id_document:      idDocUrl,
-    selfie_document:  selfieUrl || "",
-    agency_id:        null,
-    latitude:         latitude  || null,
-    longitude:        longitude || null,
-    is_verified:      false,
-    status:           "pending",
-    decline_count:    0,
-    rejection_reason: null,
-    role:             "client",
-    created_at:       serverTimestamp()
+    email:                 emailNorm,
+    residential_address:   address,
+    farm_location:         farmLocation || "",
+    id_document:           idDocUrl,
+    selfie_document:       selfieUrl || "",
+    title_document:        titleUrl || "",
+    agency_id:             null,
+    latitude:              latitude  || null,
+    longitude:             longitude || null,
+    is_verified:           false,
+    status:                "pending",
+    decline_count:         0,
+    rejection_reason:      null,
+    rejection_notes:       null,
+    role:                  "client",
+    created_at:            serverTimestamp()
   };
 
   await setDoc(doc(db, "clients", uid), data);

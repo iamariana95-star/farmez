@@ -11,7 +11,9 @@ try {
 
     $id = $_POST['id'] ?? null;
     $type = $_POST['type'] ?? null;
-    $reason = adminNormalizeRejectReason($_POST['reason'] ?? '');
+    $baseReason = adminNormalizeRejectReason($_POST['reason'] ?? '');
+    $notes = trim((string) ($_POST['notes'] ?? $_POST['rejection_notes'] ?? ''));
+    $reason = adminFormatRejectReason($baseReason, $notes);
 
     if (!$id || !$type) {
         throw new Exception('Missing user ID or type');
@@ -43,13 +45,14 @@ try {
     $declineCount = (int) ($row['decline_count'] ?? 0) + 1;
     $newStatus = adminStatusAfterDecline($declineCount);
 
-    $sql = "UPDATE {$table} SET is_verified = 0, status = :status, rejection_reason = :reason, decline_count = :decline_count
+    $sql = "UPDATE {$table} SET is_verified = 0, status = :status, rejection_reason = :reason, rejection_notes = :notes, decline_count = :decline_count
             WHERE id = :id";
     $stmt = $pdo->prepare($sql);
     $stmt->execute([
         ':id' => $id,
         ':status' => $newStatus,
         ':reason' => $reason,
+        ':notes' => $notes !== '' ? $notes : null,
         ':decline_count' => $declineCount,
     ]);
 
@@ -59,6 +62,7 @@ try {
             ? 'Application declined — no further attempts remaining'
             : 'Application declined — applicant may re-submit documents',
         'reason' => $reason,
+        'notes' => $notes !== '' ? $notes : null,
         'application_status' => $newStatus,
         'decline_count' => $declineCount,
     ]);

@@ -9,6 +9,28 @@ function ensureClientColumns(PDO $pdo): void
     adminEnsureUserColumns($pdo);
 }
 
+function saveUploadedFile(array $file, string $prefix): string
+{
+    $uploadDir = '../uploads/';
+    if (!is_dir($uploadDir)) {
+        mkdir($uploadDir, 0755, true);
+    }
+
+    if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        throw new Exception('Failed to upload document');
+    }
+
+    $ext = pathinfo($file['name'], PATHINFO_EXTENSION);
+    $fileName = $prefix . '_' . time() . '_' . uniqid() . '.' . $ext;
+    $targetPath = $uploadDir . $fileName;
+
+    if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
+        throw new Exception('Failed to save uploaded file');
+    }
+
+    return 'uploads/' . $fileName;
+}
+
 try {
     if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
         throw new Exception('Invalid request method');
@@ -19,6 +41,8 @@ try {
     $email = $_POST['email'] ?? '';
     $password = $_POST['password'] ?? '';
 
+    $residentialAddress = trim($_POST['residentialAddress'] ?? $_POST['residential_address'] ?? '');
+    // Do not treat residential address as farm location
     $farmLocation = trim($_POST['farmLocation'] ?? '');
     $agencyId = isset($_POST['agencyId']) && $_POST['agencyId'] !== '' ? (int) $_POST['agencyId'] : null;
     $latitude = $_POST['latitude'] ?? null;
@@ -28,30 +52,32 @@ try {
         throw new Exception('Missing required fields');
     }
 
+    if ($residentialAddress === '') {
+        throw new Exception('Residential address is required');
+    }
+
     if (!isset($_FILES['idUpload']) || $_FILES['idUpload']['error'] !== UPLOAD_ERR_OK) {
         throw new Exception('ID document is required');
     }
 
-    $uploadDir = '../uploads/';
-    if (!is_dir($uploadDir)) {
-        mkdir($uploadDir, 0755, true);
-    }
-
-    $file = $_FILES['idUpload'];
-    $ext = pathinfo($file['name'], PATHINFO_EXTENSION);
-    $fileName = 'client_id_' . time() . '_' . uniqid() . '.' . $ext;
-    $targetPath = $uploadDir . $fileName;
-
-    if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
-        throw new Exception('Failed to save uploaded file');
+    $titleFile = $_FILES['titleUpload'] ?? $_FILES['titleDocument'] ?? null;
+    if (!$titleFile || ($titleFile['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+        throw new Exception('Land/farm title or supporting document is required');
     }
 
     ensureClientColumns($pdo);
 
+    $idPath = saveUploadedFile($_FILES['idUpload'], 'client_id');
+    $titlePath = saveUploadedFile($titleFile, 'client_title');
+    $selfiePath = null;
+    if (isset($_FILES['selfieUpload']) && ($_FILES['selfieUpload']['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_OK) {
+        $selfiePath = saveUploadedFile($_FILES['selfieUpload'], 'client_selfie');
+    }
+
     $hashed_password = password_hash($password, PASSWORD_DEFAULT);
 
-    $sql = "INSERT INTO clients (full_name, contact, email, password, farm_location, id_document, agency_id, latitude, longitude, is_verified, status)
-            VALUES (:full_name, :contact, :email, :password, :farm_location, :id_document, :agency_id, :latitude, :longitude, 0, 'pending')";
+    $sql = "INSERT INTO clients (full_name, contact, email, password, farm_location, residential_address, id_document, selfie_document, title_document, agency_id, latitude, longitude, is_verified, status)
+            VALUES (:full_name, :contact, :email, :password, :farm_location, :residential_address, :id_document, :selfie_document, :title_document, :agency_id, :latitude, :longitude, 0, 'pending')";
 
     $stmt = $pdo->prepare($sql);
     $result = $stmt->execute([
@@ -59,8 +85,11 @@ try {
         ':contact' => trim($contact),
         ':email' => trim($email),
         ':password' => $hashed_password,
-        ':farm_location' => $farmLocation !== '' ? $farmLocation : 'Negros Occidental',
-        ':id_document' => 'uploads/' . $fileName,
+        ':farm_location' => $farmLocation,
+        ':residential_address' => $residentialAddress,
+        ':id_document' => $idPath,
+        ':selfie_document' => $selfiePath,
+        ':title_document' => $titlePath,
         ':agency_id' => $agencyId > 0 ? $agencyId : null,
         ':latitude' => $latitude !== null && $latitude !== '' ? $latitude : null,
         ':longitude' => $longitude !== null && $longitude !== '' ? $longitude : null,

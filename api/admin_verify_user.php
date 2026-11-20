@@ -23,7 +23,7 @@ try {
 
     adminEnsureUserColumns($pdo);
 
-    $sql = "UPDATE {$table} SET is_verified = 1, status = 'approved', rejection_reason = NULL, decline_count = 0
+    $sql = "UPDATE {$table} SET is_verified = 1, status = 'approved', rejection_reason = NULL, rejection_notes = NULL, decline_count = 0
             WHERE id = :id AND status IN ('pending', 'needs_resubmission', 'rejected', 'application_failed')";
     $stmt = $pdo->prepare($sql);
     $stmt->execute([':id' => $id]);

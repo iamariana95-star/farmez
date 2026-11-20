@@ -115,6 +115,7 @@ async function adminVerifyUser(id, type) {
     is_verified:      true,
     status:           "approved",
     rejection_reason: null,
+    rejection_notes:  null,
     decline_count:    0
   });
   return { success: true };
@@ -122,7 +123,7 @@ async function adminVerifyUser(id, type) {
 
 /* ─── Reject a user with reason ─── */
 
-async function adminRejectUser(id, type, reason) {
+async function adminRejectUser(id, type, reason, notes) {
   const col  = type === "agency" ? "agencies" : "clients";
   const user = await getDocument(col, id);
   if (!user) throw new Error("User not found");
@@ -132,9 +133,16 @@ async function adminRejectUser(id, type, reason) {
     ? "application_failed"
     : "needs_resubmission";
 
+  const notesText = String(notes || "").trim();
+  const reasonText = String(reason || "").trim() || "No reason provided";
+  // Keep the predefined reason in rejection_reason; optional free-text in rejection_notes.
+  // Also append notes to rejection_reason for older UI that only reads one field.
+  const storedReason = notesText ? `${reasonText} — ${notesText}` : reasonText;
+
   await updateDocument(col, id, {
     status:           newStatus,
-    rejection_reason: reason || "No reason provided",
+    rejection_reason: storedReason,
+    rejection_notes:  notesText || null,
     decline_count:    newCount,
     is_verified:      false
   });
@@ -170,6 +178,7 @@ async function resubmitDocuments(userId, role, files) {
 
   updates.status           = "pending";
   updates.rejection_reason = null;
+  updates.rejection_notes  = null;
 
   await updateDocument(col, userId, updates);
   return { success: true };

@@ -43,11 +43,29 @@ function adminEnsureUserColumns(PDO $pdo): void
         if (!$hasDeclineCount) {
             $pdo->exec("ALTER TABLE {$table} ADD decline_count INT NOT NULL DEFAULT 0");
         }
+        $hasNotes = $pdo->query("SHOW COLUMNS FROM {$table} LIKE 'rejection_notes'")->fetch();
+        if (!$hasNotes) {
+            $pdo->exec("ALTER TABLE {$table} ADD rejection_notes TEXT NULL DEFAULT NULL");
+        }
         $pdo->exec("UPDATE {$table} SET is_verified = 0 WHERE is_verified IS NULL");
         $pdo->exec("UPDATE {$table} SET status = 'pending' WHERE status IS NULL OR status = ''");
         $pdo->exec("UPDATE {$table} SET decline_count = 0 WHERE decline_count IS NULL");
         // Migrate legacy rejected status to needs_resubmission
         $pdo->exec("UPDATE {$table} SET status = 'needs_resubmission' WHERE status = 'rejected'");
+    }
+
+    // Client-only signup fields: residential address + land/title document
+    $hasResidential = $pdo->query("SHOW COLUMNS FROM clients LIKE 'residential_address'")->fetch();
+    if (!$hasResidential) {
+        $pdo->exec("ALTER TABLE clients ADD residential_address VARCHAR(255) NULL DEFAULT NULL AFTER farm_location");
+    }
+    $hasTitleDoc = $pdo->query("SHOW COLUMNS FROM clients LIKE 'title_document'")->fetch();
+    if (!$hasTitleDoc) {
+        $pdo->exec("ALTER TABLE clients ADD title_document VARCHAR(255) NULL DEFAULT NULL AFTER id_document");
+    }
+    $hasSelfie = $pdo->query("SHOW COLUMNS FROM clients LIKE 'selfie_document'")->fetch();
+    if (!$hasSelfie) {
+        $pdo->exec("ALTER TABLE clients ADD selfie_document VARCHAR(255) NULL DEFAULT NULL AFTER id_document");
     }
 }
 
@@ -96,6 +114,22 @@ function adminNormalizeRejectReason(?string $reason): string
         throw new Exception('Invalid decline reason selected');
     }
     return $reason;
+}
+
+/**
+ * Combine a predefined decline reason with optional free-text notes for storage/display.
+ */
+function adminFormatRejectReason(?string $reason, ?string $notes = null): string
+{
+    $normalized = adminNormalizeRejectReason($reason);
+    $notes = trim((string) $notes);
+    if ($notes === '') {
+        return $normalized;
+    }
+    if (mb_strlen($notes) > 1000) {
+        $notes = mb_substr($notes, 0, 1000);
+    }
+    return $normalized . ' — ' . $notes;
 }
 
 function adminTableExists(PDO $pdo, string $table): bool
