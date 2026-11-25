@@ -15,6 +15,12 @@ import {
    Labor Requests
    ═══════════════════════════════════════════ */
 
+function finiteOrNull(value) {
+  if (value == null || value === "") return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
 async function createLaborRequest(data) {
   const farmSites = Array.isArray(data.farmSites || data.farm_sites)
     ? (data.farmSites || data.farm_sites).map((site, index) => ({
@@ -22,8 +28,8 @@ async function createLaborRequest(data) {
         name: String(site.name || `Farm ${index + 1}`).trim(),
         location: String(site.location || site.address || "").trim(),
         workersNeeded: Math.max(0, Number(site.workersNeeded ?? site.workers_needed ?? 0) || 0),
-        latitude: site.latitude != null ? Number(site.latitude) : (site.lat != null ? Number(site.lat) : null),
-        longitude: site.longitude != null ? Number(site.longitude) : (site.lng != null ? Number(site.lng) : null),
+        latitude: finiteOrNull(site.latitude != null ? site.latitude : site.lat),
+        longitude: finiteOrNull(site.longitude != null ? site.longitude : site.lng),
       }))
     : [];
   const workersFromSites = farmSites.reduce((sum, site) => sum + (Number(site.workersNeeded) || 0), 0);
@@ -41,10 +47,8 @@ async function createLaborRequest(data) {
     location:           primary?.location || data.location || "",
     farm_sites:         farmSites,
     worker_distribution_mode: data.workerDistributionMode || data.worker_distribution_mode || "per_farm_quota",
-    latitude:           primary?.latitude != null ? Number(primary.latitude)
-                        : (data.latitude != null ? Number(data.latitude) : null),
-    longitude:          primary?.longitude != null ? Number(primary.longitude)
-                        : (data.longitude != null ? Number(data.longitude) : null),
+    latitude:           finiteOrNull(primary?.latitude != null ? primary.latitude : data.latitude),
+    longitude:          finiteOrNull(primary?.longitude != null ? primary.longitude : data.longitude),
     start_date:         data.start_date || data.startDate || null,
     end_date:           data.end_date || data.endDate || null,
     start_time:         data.start_time || data.startTime || null,

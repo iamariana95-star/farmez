@@ -973,8 +973,58 @@
         }
         .help-ticket-btn:hover { background: #145c2c; }
         @media (max-width: 1100px) { .agency-cards-grid, .analytics-grid { grid-template-columns: 1fr; } .messages-layout { grid-template-columns: 1fr; } .two-col-dashboard { grid-template-columns: 1fr; } .help-support-grid { grid-template-columns: 1fr; } }
+        .mm-summary { list-style: none; display: grid; gap: 10px; margin: 0 0 16px; padding: 0; }
+        .mm-summary li { background: #fff; border: 1px solid #e8f0e4; border-radius: 16px; padding: 14px 16px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: #0f4b2b; }
+        .mm-summary span { color: #5a7f6a; font-size: 13px; }
+        .mm-selections { position: sticky; top: 0; z-index: 4; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: #f3fbf6; border: 1px solid #d7ebda; border-radius: 16px; padding: 12px; margin-bottom: 14px; }
+        .mm-selections > p { margin: 0; font-weight: 700; color: #0f4b2b; }
+        .mm-pick { display: flex; gap: 8px; align-items: center; background: #fff; border-radius: 999px; padding: 6px 10px; border: 1px solid #e8f0e4; }
+        .mm-pick span { color: #5a7f6a; font-size: 12px; }
+        .mm-pick strong { color: #0f4b2b; font-size: 13px; }
+        .mm-tabs { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 12px; padding-bottom: 4px; }
+        .mm-tab { border: 1px solid #d7ebda; background: #fff; color: #0f4b2b; border-radius: 999px; padding: 8px 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+        .mm-tab.is-active { background: #1f7b3e; color: #fff; border-color: #1f7b3e; }
+        .mm-tab:focus-visible, .mm-card button:focus-visible, .mm-compare input:focus-visible { outline: 2px solid #1f7b3e; outline-offset: 2px; }
+        .mm-count { display: inline-flex; min-width: 1.4em; justify-content: center; border-radius: 999px; background: rgba(255,255,255,.22); padding: 0 6px; font-size: 12px; }
+        .mm-tab:not(.is-active) .mm-count { background: #e1f7e8; color: #1c6e3b; }
+        .mm-toolbar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+        .mm-toolbar label { font-size: 13px; color: #0f4b2b; display: flex; gap: 8px; align-items: center; }
+        .mm-toolbar select { border: 1px solid #d7ebda; border-radius: 10px; padding: 8px 10px; color: #0f4b2b; }
+        .mm-note { font-size: 13px; color: #5a7f6a; margin: 0 0 12px; }
+        .mm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+        .mm-card { background: #fff; border: 1px solid #e6eee8; border-radius: 22px; padding: 20px 20px 16px; box-shadow: 0 10px 28px rgba(22, 40, 28, 0.06); display: flex; flex-direction: column; gap: 8px; }
+        .mm-card.is-selected { border-color: #1f7b3e; box-shadow: 0 0 0 3px #e3f5e8; }
+        .mm-card-top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+        .mm-card h3 { margin: 0; color: #0f4b2b; font-size: 1rem; }
+        .mm-selected, .mm-both-tag { background: #e1f7e8; color: #1c6e3b; border-radius: 999px; padding: 2px 8px; font-size: 12px; font-weight: 700; }
+        .mm-rating { margin: 0; color: #1f7b3e; font-size: 13px; }
+        .mm-score { font-weight: 700; color: #0f4b2b; font-size: 13px; }
+        .mm-bar { height: 8px; background: #e8f0e4; border-radius: 999px; overflow: hidden; margin-top: 4px; }
+        .mm-bar span { display: block; height: 100%; background: #1f7b3e; }
+        .mm-chip { margin: 0; font-size: 12px; color: #1c6e3b; background: #f3fbf6; border-radius: 999px; padding: 4px 8px; display: inline-block; }
+        .mm-break { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; color: #5a7f6a; }
+        .mm-break li { display: flex; gap: 8px; flex-wrap: wrap; }
+        .mm-meta { margin: 0; display: grid; gap: 4px; font-size: 13px; }
+        .mm-meta div { display: flex; justify-content: space-between; gap: 8px; }
+        .mm-meta dt { color: #6f9a7c; }
+        .mm-meta dd { margin: 0; color: #0f4b2b; text-align: right; }
+        .mm-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: auto; }
+        .mm-compare { font-size: 13px; color: #0f4b2b; display: inline-flex; gap: 6px; align-items: center; }
+        .mm-empty { background: #fff8e6; border: 1px solid #f0d9a0; border-radius: 12px; padding: 14px; color: #1c3a2b; }
+        .mm-compare-bar { position: fixed; left: 260px; right: 0; bottom: 0; z-index: 30; display: flex; gap: 10px; align-items: center; justify-content: center; background: #0f4b2b; color: #fff; padding: 12px 16px; }
+        .mm-compare-sheet { max-width: 980px; width: calc(100% - 32px); }
+        .mm-compare-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .mm-compare-table th, .mm-compare-table td { border-bottom: 1px solid #e8f0e4; padding: 8px; text-align: left; vertical-align: top; }
+        .mm-compare-table th { color: #0f4b2b; }
+        .mm-compare-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+        @media (max-width: 1100px) { .mm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (max-width: 720px) {
+            .mm-grid { grid-template-columns: 1fr; }
+            .mm-compare-bar { left: 0; }
+            .mm-compare-sheet { width: 100%; height: 100%; max-width: none; border-radius: 0; }
+        }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261120i">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261125a">
 </head>
 <body>
 
@@ -994,6 +1044,7 @@
     <ul class="nav-links">
         <li class="active" data-tab="dashboard"><a href="#"><i class="fas fa-chart-line icon"></i><span class="link_name">Dashboard</span></a></li>
         <li data-tab="requests"><a href="#"><i class="fas fa-tasks icon"></i><span class="link_name">Job Postings</span></a></li>
+        <li data-tab="matching"><a href="#"><i class="fas fa-object-group icon"></i><span class="link_name">Agency Matching</span></a></li>
         <li data-tab="crew"><a href="#"><i class="fas fa-users icon"></i><span class="link_name">Assigned Workers</span></a></li>
         <li data-tab="messages"><a href="#"><i class="fas fa-comments icon"></i><span class="link_name">Messages</span></a></li>
         <li data-tab="contracts"><a href="#"><i class="fas fa-file-contract icon"></i><span class="link_name">Contracts</span></a></li>
@@ -1155,7 +1206,10 @@
         <div id="requestsView" style="display:none;">
             <div class="dashboard-header-row">
                 <div class="welcome-area"><h1>Your Job Postings</h1><p>Post a job, review the matched agencies, compare cost, then select one agency. That agency confirms or declines. You confirm their offer before workers are assigned.</p></div>
-                <button class="post-job-btn" id="requestsPostBtn"><i class="fas fa-plus-circle"></i> Post Job</button>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button type="button" class="btn-outline-sm" id="openMultiMatchBtn">Agency Matching</button>
+                    <button class="post-job-btn" id="requestsPostBtn"><i class="fas fa-plus-circle"></i> Post Job</button>
+                </div>
             </div>
             <div id="requestPostingsPane">
                 <div class="posting-toolbar">
@@ -1193,6 +1247,8 @@
                 <div id="matchedAgenciesList"></div>
             </div>
         </div>
+
+        <div id="multiMatchView" style="display:none;"></div>
 
             <div id="crewView" style="display:none;">
                 <div class="dashboard-header-row">
@@ -1670,6 +1726,16 @@
     </div>
 </div>
 
+<div id="mmCompareModal" class="modal" aria-hidden="true">
+    <div class="modal-content mm-compare-sheet" role="dialog" aria-modal="true" aria-labelledby="mmCompareTitle">
+        <div class="modal-header">
+            <h2 id="mmCompareTitle" style="color:#0f4b2b;">Compare agencies</h2>
+            <button type="button" id="mmCompareClose" class="btn-outline-sm">Close</button>
+        </div>
+        <div id="mmCompareBody"></div>
+    </div>
+</div>
+
 <div id="jobDetailModal" class="modal">
     <div class="modal-content" style="max-width:720px;">
         <div class="modal-header">
@@ -1687,19 +1753,22 @@
 <script src="js/farmez-labor-types.js?v=20261120b"></script>
 <script src="js/farmez-service-search.js"></script>
 <script src="js/farmez-service-autocomplete.js?v=20261120b"></script>
-<script type="module" src="js/firebase-api-bridge.js?v=20261120d"></script>
+<script type="module" src="js/firebase-api-bridge.js?v=20261125a"></script>
     <script src="js/account-status.js?v=20261106p"></script>
 <script src="js/application-support.js"></script>
 <script src="js/farmez-mock-registry.js"></script>
 <script src="js/farmez-notifications.js?v=20261028ax"></script>
 <script src="js/farmez-support-tickets.js"></script>
-<script src="js/job-request-flow.js?v=20261120i"></script>
+<script src="js/job-request-flow.js?v=20261120k"></script>
+<script src="js/multi-request-matching.js?v=20261120k"></script>
+<script src="js/farmez-multi-agency-seed.js?v=20261120k"></script>
 <script src="js/farmez-analytics-range.js"></script>
 <script src="js/farmez-feature-lock.js?v=20261028aq"></script>
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/client-verified-portal.js?v=20261120j"></script>
+<script src="js/client-verified-portal.js?v=20261125a"></script>
+<script src="js/multi-request-matching-ui.js?v=20261120k"></script>
     <script src="js/farmez-place-map.js?v=20261028aa"></script>
     <script src="js/client-verified-dashboard.boot.js?v=20261120b"></script>
 </body>

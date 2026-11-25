@@ -1043,6 +1043,10 @@
     display: none !important;
 }
 
+.swal2-container {
+    z-index: 4000 !important;
+}
+
 .idle-card {
     text-align: center;
     color: #0f4b2b;

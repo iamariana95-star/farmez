@@ -26,7 +26,7 @@ import {
   getMatchesForRequest, getMatchesForAgency, getAllJobMatches,
   saveJobFlow, patchWorkerAvailability, listJobFlows, subscribeJobFlows,
   saveAgencyRating, listAgencyRatings
-} from "./firebase-posting-service.js?v=20261106b";
+} from "./firebase-posting-service.js?v=20261125a";
 import {
   ensureLaborServicesSeeded, getLaborServices, addLaborService,
   updateLaborService, deactivateLaborService,
@@ -47,6 +47,7 @@ import {
 import {
   resetPasswordDirect, resetPasswordVerified, sendResetPasswordEmail
 } from "./firebase-password-service.js";
+import { auth } from "./firebase-config.js";
 
 /* ═══════════════════════════════════════════
    Expose everything on window.farmezAPI
@@ -159,6 +160,14 @@ window.farmezAPI = {
 
   /* Upload */
   uploadFile,
+
+  /* Wait until Firebase Auth has restored the signed-in user (needed before Firestore writes). */
+  waitForAuth: async function waitForAuth() {
+    try {
+      if (typeof auth.authStateReady === "function") await auth.authStateReady();
+    } catch (e) { /* still report whoever is signed in */ }
+    return auth.currentUser ? auth.currentUser.uid : null;
+  },
 
   /* Generic query */
   queryDocuments

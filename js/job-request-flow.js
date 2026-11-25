@@ -913,6 +913,10 @@
       proposedWorkersReason: flow.proposedWorkersReason,
       extension: flow.extension,
       offer: flow.offer || null,
+      alsoAssigned: Array.isArray(flow.alsoAssigned) ? flow.alsoAssigned : [],
+      estimatedCost: flow.estimatedCost == null ? null : Number(flow.estimatedCost),
+      assignmentType: flow.assignmentType || null,
+      selectionGroupId: flow.selectionGroupId || null,
     };
   }
 

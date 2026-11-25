@@ -1603,6 +1603,13 @@
     });
   }
 
+  function alsoAssignedNote(record) {
+    const list = Array.isArray(record?.alsoAssigned) ? record.alsoAssigned : [];
+    const labels = list.map((item) => item.label || item.jobId).filter(Boolean);
+    if (!labels.length) return '';
+    return `<div style="font-size:12px;color:#1f7b3e;margin-top:4px;">Also assigned: ${escapeHtml(labels.join(', '))}</div>`;
+  }
+
   function renderClientRequests() {
     syncRequestsFromFlow();
     mountTabFilters();
@@ -1621,7 +1628,7 @@
     rows = applyTabFilters(rows, 'clientRequests', (r) => r.dateNeeded, (r) => r.clientName || r.jobTitle);
     tbody.innerHTML = rows.length ? rows.map((r) => `
       <tr class="confirm-row" role="button" tabindex="0" aria-label="Review ${escapeHtml(r.clientName)} request" data-action="view-request" data-id="${escapeHtml(r.flowId || r.id)}">
-        <td>${escapeHtml(shortRequestCode(r))}</td><td>${escapeHtml(r.clientName)}</td><td>${escapeHtml(r.jobTitle)}</td>
+        <td>${escapeHtml(shortRequestCode(r))}</td><td>${escapeHtml(r.clientName)}</td><td>${escapeHtml(r.jobTitle)}${alsoAssignedNote(r)}</td>
         <td>${escapeHtml(r.workType)}</td><td>${locationHtml(r)}</td><td>${r.workersNeeded}</td>
         <td>${formatPesoRate(r.hourlyRate)}</td><td>${formatDate(r.startDate || r.dateNeeded)}</td><td>${formatDate(r.endDate) || '—'}</td>
         <td><span class="status-badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span></td>
@@ -1663,6 +1670,8 @@
       <div><dt>Daily rate</dt><dd>${formatPesoRate(r.hourlyRate)} per worker</dd></div>
       <div><dt>Experience wanted</dt><dd>${Number(r.experienceYears) || 0} years</dd></div>
       <div><dt>Status</dt><dd><span class="status-badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span></dd></div>
+      ${r.estimatedCost != null ? `<div><dt>Offered cost</dt><dd>₱${Number(r.estimatedCost).toLocaleString('en-PH')}</dd></div>` : ''}
+      ${(r.alsoAssigned || []).length ? `<div style="grid-column:1/-1;"><dt>Also assigned</dt><dd>${escapeHtml((r.alsoAssigned || []).map((item) => item.label || item.jobId).join(', '))}</dd></div>` : ''}
       <div style="grid-column:1/-1;"><dt>Skills</dt><dd>${escapeHtml((r.skills || []).join(', ') || r.workType)}</dd></div>`;
     if (notes) {
       const pay = flow?.settlement;

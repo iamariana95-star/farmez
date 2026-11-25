@@ -128,3 +128,19 @@ ALTER TABLE labor_requests ADD CONSTRAINT fk_lr_agency FOREIGN KEY (selected_age
 ALTER TABLE job_matches ADD CONSTRAINT fk_jm_request FOREIGN KEY (labor_request_id) REFERENCES labor_requests(id) ON DELETE CASCADE;
 ALTER TABLE job_matches ADD CONSTRAINT fk_jm_agency FOREIGN KEY (agency_id) REFERENCES agencies(id) ON DELETE CASCADE;
 ALTER TABLE agency_listings ADD CONSTRAINT fk_al_agency FOREIGN KEY (agency_id) REFERENCES agencies(id) ON DELETE CASCADE;
+
+-- One agency assignment per labor request (individual, or one agency for several requests).
+CREATE TABLE IF NOT EXISTS job_request_assignments (
+    id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    job_request_id INT UNSIGNED NOT NULL,
+    agency_id INT UNSIGNED NOT NULL,
+    assignment_type VARCHAR(32) NOT NULL DEFAULT 'individual',
+    selection_group_id VARCHAR(64) NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending',
+    estimated_cost DECIMAL(12,2) NULL,
+    selected_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_job_request_assignment (job_request_id),
+    INDEX idx_jra_agency (agency_id),
+    INDEX idx_jra_group (selection_group_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
