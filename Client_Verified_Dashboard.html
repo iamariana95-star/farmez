@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -538,7 +538,7 @@
             width: 100%;
             height: 100%;
             background: rgba(0, 0, 0, 0.5);
-            z-index: 1000;
+            z-index: 2000;
             align-items: center;
             justify-content: center;
         }
@@ -613,6 +613,14 @@
         @media (max-width: 720px) {
             .farm-site-grid { grid-template-columns: 1fr; }
         }
+        .partner-tabs { display: flex; gap: 8px; margin: 0 0 14px; flex-wrap: wrap; }
+        .partner-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+        .partner-card { background: #fff; border: 1px solid #e2ede5; border-radius: 16px; padding: 16px; text-align: left; width: 100%; cursor: pointer; color: inherit; }
+        .partner-card h3 { margin: 0 0 6px; color: #0f4b2b; font-size: 18px; }
+        .partner-card p { margin: 4px 0; font-size: 13px; color: #1c3a2b; }
+        .partner-badge { display: inline-block; margin-bottom: 8px; padding: 3px 8px; border-radius: 999px; background: #e7f6ec; color: #0f4b2b; font-size: 11px; font-weight: 700; letter-spacing: .03em; }
+        .partner-note, .partner-error { font-size: 14px; color: #1c3a2b; }
+        .partner-error { color: #9b2c2c; }
         .farm-site-pin-note {
             margin-top: 8px;
             font-size: 12px;
@@ -973,56 +981,6 @@
         }
         .help-ticket-btn:hover { background: #145c2c; }
         @media (max-width: 1100px) { .agency-cards-grid, .analytics-grid { grid-template-columns: 1fr; } .messages-layout { grid-template-columns: 1fr; } .two-col-dashboard { grid-template-columns: 1fr; } .help-support-grid { grid-template-columns: 1fr; } }
-        .mm-summary { list-style: none; display: grid; gap: 10px; margin: 0 0 16px; padding: 0; }
-        .mm-summary li { background: #fff; border: 1px solid #e8f0e4; border-radius: 16px; padding: 14px 16px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; color: #0f4b2b; }
-        .mm-summary span { color: #5a7f6a; font-size: 13px; }
-        .mm-selections { position: sticky; top: 0; z-index: 4; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: #f3fbf6; border: 1px solid #d7ebda; border-radius: 16px; padding: 12px; margin-bottom: 14px; }
-        .mm-selections > p { margin: 0; font-weight: 700; color: #0f4b2b; }
-        .mm-pick { display: flex; gap: 8px; align-items: center; background: #fff; border-radius: 999px; padding: 6px 10px; border: 1px solid #e8f0e4; }
-        .mm-pick span { color: #5a7f6a; font-size: 12px; }
-        .mm-pick strong { color: #0f4b2b; font-size: 13px; }
-        .mm-tabs { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 12px; padding-bottom: 4px; }
-        .mm-tab { border: 1px solid #d7ebda; background: #fff; color: #0f4b2b; border-radius: 999px; padding: 8px 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
-        .mm-tab.is-active { background: #1f7b3e; color: #fff; border-color: #1f7b3e; }
-        .mm-tab:focus-visible, .mm-card button:focus-visible, .mm-compare input:focus-visible { outline: 2px solid #1f7b3e; outline-offset: 2px; }
-        .mm-count { display: inline-flex; min-width: 1.4em; justify-content: center; border-radius: 999px; background: rgba(255,255,255,.22); padding: 0 6px; font-size: 12px; }
-        .mm-tab:not(.is-active) .mm-count { background: #e1f7e8; color: #1c6e3b; }
-        .mm-toolbar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
-        .mm-toolbar label { font-size: 13px; color: #0f4b2b; display: flex; gap: 8px; align-items: center; }
-        .mm-toolbar select { border: 1px solid #d7ebda; border-radius: 10px; padding: 8px 10px; color: #0f4b2b; }
-        .mm-note { font-size: 13px; color: #5a7f6a; margin: 0 0 12px; }
-        .mm-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
-        .mm-card { background: #fff; border: 1px solid #e6eee8; border-radius: 22px; padding: 20px 20px 16px; box-shadow: 0 10px 28px rgba(22, 40, 28, 0.06); display: flex; flex-direction: column; gap: 8px; }
-        .mm-card.is-selected { border-color: #1f7b3e; box-shadow: 0 0 0 3px #e3f5e8; }
-        .mm-card-top { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
-        .mm-card h3 { margin: 0; color: #0f4b2b; font-size: 1rem; }
-        .mm-selected, .mm-both-tag { background: #e1f7e8; color: #1c6e3b; border-radius: 999px; padding: 2px 8px; font-size: 12px; font-weight: 700; }
-        .mm-rating { margin: 0; color: #1f7b3e; font-size: 13px; }
-        .mm-score { font-weight: 700; color: #0f4b2b; font-size: 13px; }
-        .mm-bar { height: 8px; background: #e8f0e4; border-radius: 999px; overflow: hidden; margin-top: 4px; }
-        .mm-bar span { display: block; height: 100%; background: #1f7b3e; }
-        .mm-chip { margin: 0; font-size: 12px; color: #1c6e3b; background: #f3fbf6; border-radius: 999px; padding: 4px 8px; display: inline-block; }
-        .mm-break { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; color: #5a7f6a; }
-        .mm-break li { display: flex; gap: 8px; flex-wrap: wrap; }
-        .mm-meta { margin: 0; display: grid; gap: 4px; font-size: 13px; }
-        .mm-meta div { display: flex; justify-content: space-between; gap: 8px; }
-        .mm-meta dt { color: #6f9a7c; }
-        .mm-meta dd { margin: 0; color: #0f4b2b; text-align: right; }
-        .mm-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: auto; }
-        .mm-compare { font-size: 13px; color: #0f4b2b; display: inline-flex; gap: 6px; align-items: center; }
-        .mm-empty { background: #fff8e6; border: 1px solid #f0d9a0; border-radius: 12px; padding: 14px; color: #1c3a2b; }
-        .mm-compare-bar { position: fixed; left: 260px; right: 0; bottom: 0; z-index: 30; display: flex; gap: 10px; align-items: center; justify-content: center; background: #0f4b2b; color: #fff; padding: 12px 16px; }
-        .mm-compare-sheet { max-width: 980px; width: calc(100% - 32px); }
-        .mm-compare-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-        .mm-compare-table th, .mm-compare-table td { border-bottom: 1px solid #e8f0e4; padding: 8px; text-align: left; vertical-align: top; }
-        .mm-compare-table th { color: #0f4b2b; }
-        .mm-compare-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-        @media (max-width: 1100px) { .mm-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-        @media (max-width: 720px) {
-            .mm-grid { grid-template-columns: 1fr; }
-            .mm-compare-bar { left: 0; }
-            .mm-compare-sheet { width: 100%; height: 100%; max-width: none; border-radius: 0; }
-        }
     </style>
     <link rel="stylesheet" href="css/dashboard-scale.css?v=20261125a">
 </head>
@@ -1044,7 +1002,7 @@
     <ul class="nav-links">
         <li class="active" data-tab="dashboard"><a href="#"><i class="fas fa-chart-line icon"></i><span class="link_name">Dashboard</span></a></li>
         <li data-tab="requests"><a href="#"><i class="fas fa-tasks icon"></i><span class="link_name">Job Postings</span></a></li>
-        <li data-tab="matching"><a href="#"><i class="fas fa-object-group icon"></i><span class="link_name">Agency Matching</span></a></li>
+        <li data-tab="agencies"><a href="#"><i class="fas fa-handshake icon"></i><span class="link_name">My Agencies</span></a></li>
         <li data-tab="crew"><a href="#"><i class="fas fa-users icon"></i><span class="link_name">Assigned Workers</span></a></li>
         <li data-tab="messages"><a href="#"><i class="fas fa-comments icon"></i><span class="link_name">Messages</span></a></li>
         <li data-tab="contracts"><a href="#"><i class="fas fa-file-contract icon"></i><span class="link_name">Contracts</span></a></li>
@@ -1206,10 +1164,7 @@
         <div id="requestsView" style="display:none;">
             <div class="dashboard-header-row">
                 <div class="welcome-area"><h1>Your Job Postings</h1><p>Post a job, review the matched agencies, compare cost, then select one agency. That agency confirms or declines. You confirm their offer before workers are assigned.</p></div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button type="button" class="btn-outline-sm" id="openMultiMatchBtn">Agency Matching</button>
-                    <button class="post-job-btn" id="requestsPostBtn"><i class="fas fa-plus-circle"></i> Post Job</button>
-                </div>
+                <button class="post-job-btn" id="requestsPostBtn"><i class="fas fa-plus-circle"></i> Post Job</button>
             </div>
             <div id="requestPostingsPane">
                 <div class="posting-toolbar">
@@ -1248,13 +1203,11 @@
             </div>
         </div>
 
-        <div id="multiMatchView" style="display:none;"></div>
-
             <div id="crewView" style="display:none;">
                 <div class="dashboard-header-row">
                     <div class="welcome-area">
                         <h1>Matched workers</h1>
-                        <p>Workers from agencies you have a contract with, grouped by job. Each job includes a progress overview with per-farm fill and recent updates. Work status and today’s attendance come from the agency.</p>
+                        <p>Deployed workers are grouped by farm. Work status and today’s attendance come from the agency.</p>
                     </div>
                 </div>
                 <div class="deploy-summary" aria-label="Deployment summary">
@@ -1266,10 +1219,26 @@
                 <div id="matchedCrewList"></div>
             </div>
 
+            <div id="agenciesView" style="display:none;">
+                <div class="dashboard-header-row">
+                    <div class="welcome-area">
+                        <h1>My Agencies</h1>
+                        <p>Agencies you have partnered with. A partnership starts when an agency confirms a request.</p>
+                    </div>
+                </div>
+                <div class="partner-tabs" id="myAgenciesTabs">
+                    <button type="button" class="btn-primary-sm" data-action="agencies-tab" data-tab="active">Active</button>
+                    <button type="button" class="btn-outline-sm" data-action="agencies-tab" data-tab="completed">Completed</button>
+                </div>
+                <p id="myAgenciesLoading" class="partner-note" hidden>Loading partnered agencies…</p>
+                <p id="myAgenciesError" class="partner-error" hidden>Partnered agencies could not be loaded.</p>
+                <div id="myAgenciesMount"></div>
+            </div>
+
             <!-- Contracts View -->
         <div id="contractsView" style="display:none;">
             <div class="dashboard-header-row">
-                <div class="welcome-area"><h1>Contract Vault</h1><p>Sign with the agency face to face, then upload a photo or PDF of the signed paperwork. The agency can deploy workers without waiting on e-sign. Either party can upload the scan.</p></div>
+                <div class="welcome-area"><h1>Contract Vault</h1><p>The agency uploads the notarized contract before deploying workers. You can review that file here when it is on your job.</p></div>
                 <button type="button" class="post-job-btn" id="clientUploadContractBtn"><i class="fas fa-upload"></i> Upload Signed Scan</button>
             </div>
             <div class="chart-card" style="padding:0;overflow:hidden;margin-bottom:20px;">
@@ -1496,7 +1465,7 @@
             <div class="form-group farm-sites-block">
                 <label><i class="fas fa-map-marker-alt"></i> Farms / work locations *</label>
                 <p class="form-hint" style="margin:0 0 10px;font-size:12px;color:#6f9a7c;">
-                    Add every farm this request covers. Name and locate each one separately, and set how many workers each farm needs.
+                    Add 1 to 3 farms on this posting. One agency is matched to the whole posting and handles every farm.
                     <strong>Default (for review):</strong> workers are distributed by your per-farm counts — the agency assigns crew to each farm up to that quota. Total workers = sum across farms.
                 </p>
                 <input type="hidden" id="workerDistributionMode" value="per_farm_quota">
@@ -1552,7 +1521,7 @@
             <div class="crew-match-head">
                 <p class="crew-match-kicker">Best matches</p>
                 <h2>Crews that fit your posted job</h2>
-                <p id="matchResultsSubtitle">Rule-based · top 10 closest · Skills 30% · Location 20% · Worker capacity 15% · Daily rate 10% · Worker experience 10% · Agency ratings 15%.</p>
+                <p id="matchResultsSubtitle">One Top 5 list for this posting. An agency is listed only when it can cover every farm. Score is the average of the per-farm match.</p>
             </div>
             <button type="button" id="closeMatchResultsBtn" aria-label="Close"><i class="fas fa-times"></i></button>
         </div>
@@ -1726,16 +1695,6 @@
     </div>
 </div>
 
-<div id="mmCompareModal" class="modal" aria-hidden="true">
-    <div class="modal-content mm-compare-sheet" role="dialog" aria-modal="true" aria-labelledby="mmCompareTitle">
-        <div class="modal-header">
-            <h2 id="mmCompareTitle" style="color:#0f4b2b;">Compare agencies</h2>
-            <button type="button" id="mmCompareClose" class="btn-outline-sm">Close</button>
-        </div>
-        <div id="mmCompareBody"></div>
-    </div>
-</div>
-
 <div id="jobDetailModal" class="modal">
     <div class="modal-content" style="max-width:720px;">
         <div class="modal-header">
@@ -1759,17 +1718,17 @@
 <script src="js/farmez-mock-registry.js"></script>
 <script src="js/farmez-notifications.js?v=20261028ax"></script>
 <script src="js/farmez-support-tickets.js"></script>
-<script src="js/job-request-flow.js?v=20261120k"></script>
-<script src="js/multi-request-matching.js?v=20261120k"></script>
-<script src="js/farmez-multi-agency-seed.js?v=20261120k"></script>
+<script src="js/job-request-flow.js?v=20261128d"></script>
+<script src="js/posting-validation.js?v=20261128d"></script>
+<script src="js/posting-match-service.js?v=20261128d"></script>
+<script src="js/partnership-service.js?v=20261128d"></script>
 <script src="js/farmez-analytics-range.js"></script>
 <script src="js/farmez-feature-lock.js?v=20261028aq"></script>
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/client-verified-portal.js?v=20261125a"></script>
-<script src="js/multi-request-matching-ui.js?v=20261120k"></script>
+<script src="js/client-verified-portal.js?v=20261128c"></script>
     <script src="js/farmez-place-map.js?v=20261028aa"></script>
-    <script src="js/client-verified-dashboard.boot.js?v=20261120b"></script>
+    <script src="js/client-verified-dashboard.boot.js?v=20261128b"></script>
 </body>
 </html>

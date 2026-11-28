@@ -21,17 +21,37 @@ function finiteOrNull(value) {
   return Number.isFinite(number) ? number : null;
 }
 
+function checkedPosting(data) {
+  const api = globalThis.FarmEZPostingValidation;
+  if (!api || typeof api.validateJobPosting !== "function") {
+    throw new Error("Job posting validation is unavailable.");
+  }
+  const result = api.validateJobPosting(data);
+  if (!result.ok) {
+    const error = new Error(result.errors[0] || "Check the farms on this posting.");
+    error.errors = result.errors;
+    throw error;
+  }
+  return result;
+}
+
 async function createLaborRequest(data) {
-  const farmSites = Array.isArray(data.farmSites || data.farm_sites)
-    ? (data.farmSites || data.farm_sites).map((site, index) => ({
+  const checked = checkedPosting(data);
+  const farmSites = checked.farms.map((site, index) => ({
         id: site.id || `farm-${index + 1}`,
         name: String(site.name || `Farm ${index + 1}`).trim(),
         location: String(site.location || site.address || "").trim(),
         workersNeeded: Math.max(0, Number(site.workersNeeded ?? site.workers_needed ?? 0) || 0),
+        skills: Array.isArray(site.skills) ? site.skills : [],
+        role: site.role || "",
+        startDate: site.startDate || null,
+        endDate: site.endDate || null,
+        duration: site.duration || "",
+        durationWeeks: site.durationWeeks || null,
+        notes: site.notes || "",
         latitude: finiteOrNull(site.latitude != null ? site.latitude : site.lat),
         longitude: finiteOrNull(site.longitude != null ? site.longitude : site.lng),
-      }))
-    : [];
+      }));
   const workersFromSites = farmSites.reduce((sum, site) => sum + (Number(site.workersNeeded) || 0), 0);
   const primary = farmSites[0] || null;
   // Accept both snake_case and camelCase from portals
@@ -45,6 +65,7 @@ async function createLaborRequest(data) {
     workers_assigned:   0,
     deployment_status:  "Not Yet Assigned",
     location:           primary?.location || data.location || "",
+    farms:              farmSites,
     farm_sites:         farmSites,
     worker_distribution_mode: data.workerDistributionMode || data.worker_distribution_mode || "per_farm_quota",
     latitude:           finiteOrNull(primary?.latitude != null ? primary.latitude : data.latitude),

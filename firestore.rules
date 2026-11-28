@@ -65,7 +65,9 @@ service cloud.firestore {
     }
 
     match /labor_requests/{requestId} {
-      allow read: if isSignedIn();
+      allow read: if isAdmin()
+        || (isSignedIn() && resource.data.client_id == request.auth.uid)
+        || (isSignedIn() && resource.data.selected_agency_id == request.auth.uid);
       allow create: if isSignedIn()
         && request.resource.data.client_id == request.auth.uid;
       allow update: if isAdmin()
@@ -93,6 +95,7 @@ service cloud.firestore {
         || (isSignedIn() && !('client_id' in resource.data));
     }
 
+    // Contract files stored on a job flow are readable only by that client or the assigned agency.
     match /job_flows/{flowId} {
       allow read: if isAdmin()
         || (isSignedIn() && resource.data.clientId == request.auth.uid)

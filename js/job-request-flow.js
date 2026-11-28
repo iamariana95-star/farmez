@@ -748,7 +748,8 @@
       skills: job.skills || [],
       experienceYears: Number(job.experienceYears) || 0,
       location: job.location,
-      farmSites: Array.isArray(job.farmSites) ? job.farmSites : (Array.isArray(job.farm_sites) ? job.farm_sites : []),
+      farmSites: Array.isArray(job.farmSites) ? job.farmSites : (Array.isArray(job.farm_sites) ? job.farm_sites : (Array.isArray(job.farms) ? job.farms : [])),
+      farms: Array.isArray(job.farms) ? job.farms : (Array.isArray(job.farmSites) ? job.farmSites : []),
       workerDistributionMode: job.workerDistributionMode || job.worker_distribution_mode || 'per_farm_quota',
       workersNeeded: job.workersNeeded || 1,
       startDate: job.startDate || job.dateNeeded || '',
@@ -834,6 +835,7 @@
     if (flow.workType) job.workType = flow.workType;
     if (Array.isArray(flow.skills) && flow.skills.length) job.skills = flow.skills;
     if (Array.isArray(flow.farmSites) && flow.farmSites.length) job.farmSites = flow.farmSites;
+    if (Array.isArray(flow.farms) && flow.farms.length) job.farms = flow.farms;
     if (flow.workerDistributionMode) job.workerDistributionMode = flow.workerDistributionMode;
     if (flow.endDate) job.endDate = flow.endDate;
     if (flow.startTime) job.startTime = flow.startTime;
@@ -841,6 +843,15 @@
 
     if (flow.flowStatus === FLOW.REJECTED) {
       job.clientMessage = flow.clientMessage || 'Agency declined your request. You may select another matched agency.';
+      job.excludedAgencyIds = Array.from(new Set(
+        [...(job.excludedAgencyIds || []).map(String), String(flow.agencyId || '')].filter(Boolean)
+      ));
+      if (!job.agencyId || String(job.agencyId) === String(flow.agencyId || '')) {
+        job.agencyId = null;
+        job.agencyName = '—';
+        job.status = getClientLabel(FLOW.MATCHED);
+        job.deploymentStatus = 'Choose another agency';
+      }
     }
 
     const dep = flow.deployment || {};
@@ -975,10 +986,17 @@
   }
 
   function approveRequest(record) {
+    if (!record) throw new Error('Missing job request.');
+    if (record.flowStatus === FLOW.AGENCY_APPROVED) return record;
+    if (LIFECYCLE_NEXT[record.flowStatus]) {
+      assertLifecycleTransition(record.flowStatus, FLOW.AGENCY_APPROVED);
+    }
+    record.approvedAt = record.approvedAt || new Date().toISOString();
     setFlowStatus(record, FLOW.AGENCY_APPROVED, {
-      clientMessage: 'The agency approved your request. Confirm them so they can deploy workers. Sign the paperwork face to face, then upload the signed scan in Contract Vault.',
+      approvedAt: record.approvedAt,
+      clientMessage: 'The agency confirmed your request and will upload the notarized contract next.',
     });
-    addMessage(record, 'system', 'Agency approved this request. After the client confirms, the agency can deploy workers. Contracts are signed in person and uploaded as scans.');
+    addMessage(record, 'system', 'Agency confirmed this request. Waiting for the notarized contract upload.');
     return record;
   }
 
@@ -1067,17 +1085,19 @@
 
   function canDeployWorkers(record) {
     if (!record) return false;
-    return [
-      FLOW.AGENCY_APPROVED,
-      FLOW.OFFER_CONFIRMED,
-      FLOW.WORKERS_CONFIRMED,
-      FLOW.CONTRACT_PENDING,
-      FLOW.REVISION_REQUESTED,
-      FLOW.AGREEMENT_CONFIRMED,
-    ].includes(record.flowStatus);
+    if (record.flowStatus === FLOW.AGREEMENT_CONFIRMED) return true;
+    if ([FLOW.WORKERS_DEPLOYED, FLOW.JOB_IN_PROGRESS, FLOW.EXTENSION_PENDING].includes(record.flowStatus)) return true;
+    if ([FLOW.CONTRACT_PENDING, FLOW.REVISION_REQUESTED].includes(record.flowStatus) && record.contract && record.contract.fileName) {
+      return true;
+    }
+    return false;
   }
 
   function declineRequest(record, reason) {
+    if (!record) throw new Error('Missing job request.');
+    if (LIFECYCLE_NEXT[record.flowStatus]) {
+      assertLifecycleTransition(record.flowStatus, FLOW.REJECTED);
+    }
     record.declineReason = reason;
     record.clientMessage = 'Agency declined your request. You may select another matched agency.';
     setFlowStatus(record, FLOW.REJECTED, { declineReason: reason, clientMessage: record.clientMessage });
@@ -1089,11 +1109,9 @@
     if (!contractUploadAllowed(record)) {
       throw new Error('Approve the request first, then upload the signed contract scan after face-to-face signing.');
     }
-    const fileName = String(payload?.fileName || '').trim();
-    const fileData = String(payload?.fileData || '');
-    if (!fileName || !fileData.startsWith('data:')) {
-      throw new Error('Choose a signed contract photo or PDF to upload.');
-    }
+    const checked = validateContractUpload(payload);
+    const fileName = checked.fileName;
+    const fileData = checked.fileData;
     const party = payload?.uploadedBy === 'client' ? 'client' : 'agency';
     const uploadedDate = new Date().toISOString();
     const priorUploads = Array.isArray(record.contract?.uploads) ? record.contract.uploads.slice() : [];
@@ -1124,10 +1142,16 @@
       uploads: priorUploads.slice(-8),
       eSign: {},
     };
-    // Vault upload must not block deploy — keep the current job-flow status.
-    record.clientMessage = party === 'client'
-      ? 'You uploaded a signed contract scan. The agency can also upload their copy in Contract Vault.'
-      : 'The agency uploaded a signed contract scan. You can also upload your copy in Contract Vault.';
+    record.contractFileUrl = payload.contractFileUrl || payload.fileUrl || fileData;
+    if (record.flowStatus === FLOW.AGENCY_APPROVED) {
+      assertLifecycleTransition(record.flowStatus, FLOW.AGREEMENT_CONFIRMED);
+      record.flowStatus = FLOW.AGREEMENT_CONFIRMED;
+      record.clientMessage = 'The notarized contract is uploaded. The agency can now deploy workers.';
+    } else {
+      record.clientMessage = party === 'client'
+        ? 'You uploaded a signed contract scan. The agency can also upload their copy in Contract Vault.'
+        : 'The agency uploaded a signed contract scan. You can also upload your copy in Contract Vault.';
+    }
     upsertFlow(record);
     return addMessage(
       record,
@@ -1357,6 +1381,11 @@
   }
 
   function deployWorkers(record, payload) {
+    const from = record.flowStatus;
+    const staying = [FLOW.WORKERS_DEPLOYED, FLOW.JOB_IN_PROGRESS, FLOW.EXTENSION_PENDING].includes(from);
+    if (!staying && LIFECYCLE_NEXT[from]) {
+      assertLifecycleTransition(from, FLOW.WORKERS_DEPLOYED);
+    }
     const workerIds = payload.workerIds || [];
     const siteAssignments = Array.isArray(payload.siteAssignments) ? payload.siteAssignments : [];
     const workerTracks = Array.isArray(payload.workerTracks) && payload.workerTracks.length
@@ -1382,8 +1411,9 @@
       agencyPayoutNotes: payload.agencyPayoutNotes || '',
       workerTracks,
     };
-    setFlowStatus(record, FLOW.WORKERS_DEPLOYED);
     record.clientMessage = 'Workers have been assigned to your request. Please check the deployment details for the scheduled date, number of workers, and agency contact information.';
+    if (!staying) setFlowStatus(record, FLOW.WORKERS_DEPLOYED);
+    else upsertFlow(record);
     addMessage(record, 'system', `${record.deployment.workersAssigned} worker(s) assigned to this job.`);
     return record;
   }
@@ -1395,6 +1425,9 @@
       setFlowStatus(record, FLOW.JOB_IN_PROGRESS);
       if (record.deployment) record.deployment.status = 'in_progress';
     } else if (status === 'job_completed') {
+      if (record.flowStatus !== FLOW.JOB_COMPLETED && record.flowStatus !== FLOW.RATED_ARCHIVED) {
+        assertLifecycleTransition(record.flowStatus, FLOW.JOB_COMPLETED);
+      }
       setFlowStatus(record, FLOW.JOB_COMPLETED);
       if (record.deployment) {
         record.deployment.status = 'completed';
@@ -1652,6 +1685,113 @@
     return record;
   }
 
+  const LIFECYCLE = {
+    DRAFT: FLOW.REQUEST_POSTED,
+    WAITING_FOR_CONFIRMATION: FLOW.REQUEST_SENT,
+    DECLINED: FLOW.REJECTED,
+    WAITING_FOR_CONTRACT_UPLOAD: FLOW.AGENCY_APPROVED,
+    CONTRACT_UPLOADED: FLOW.AGREEMENT_CONFIRMED,
+    DEPLOYED: FLOW.WORKERS_DEPLOYED,
+    COMPLETED: FLOW.JOB_COMPLETED,
+  };
+
+  const LIFECYCLE_NEXT = {
+    [FLOW.REQUEST_POSTED]: [FLOW.REQUEST_SENT],
+    [FLOW.MATCHED]: [FLOW.REQUEST_SENT],
+    [FLOW.REQUEST_SENT]: [FLOW.REJECTED, FLOW.AGENCY_APPROVED],
+    [FLOW.WAITING]: [FLOW.REJECTED, FLOW.AGENCY_APPROVED],
+    [FLOW.AGENCY_APPROVED]: [FLOW.AGREEMENT_CONFIRMED],
+    [FLOW.AGREEMENT_CONFIRMED]: [FLOW.WORKERS_DEPLOYED],
+    [FLOW.WORKERS_DEPLOYED]: [FLOW.JOB_COMPLETED],
+    [FLOW.JOB_IN_PROGRESS]: [FLOW.JOB_COMPLETED],
+    [FLOW.EXTENSION_PENDING]: [FLOW.JOB_IN_PROGRESS, FLOW.WORKERS_DEPLOYED],
+    [FLOW.JOB_COMPLETED]: [],
+    [FLOW.REJECTED]: [],
+  };
+
+  const LIFECYCLE_LABEL = {
+    [FLOW.REQUEST_SENT]: 'WAITING_FOR_CONFIRMATION',
+    [FLOW.WAITING]: 'WAITING_FOR_CONFIRMATION',
+    [FLOW.REJECTED]: 'DECLINED',
+    [FLOW.AGENCY_APPROVED]: 'WAITING_FOR_CONTRACT_UPLOAD',
+    [FLOW.AGREEMENT_CONFIRMED]: 'CONTRACT_UPLOADED',
+    [FLOW.WORKERS_DEPLOYED]: 'DEPLOYED',
+    [FLOW.JOB_COMPLETED]: 'COMPLETED',
+    [FLOW.RATED_ARCHIVED]: 'COMPLETED',
+  };
+
+  const CONTRACT_MAX_BYTES = 900 * 1024;
+
+  function canonicalLifecycleStatus(status) {
+    const raw = String(status || '');
+    return LIFECYCLE[raw] || raw;
+  }
+
+  function assertLifecycleTransition(fromStatus, toStatus) {
+    const from = canonicalLifecycleStatus(fromStatus);
+    const to = canonicalLifecycleStatus(toStatus);
+    const allowed = LIFECYCLE_NEXT[from];
+    if (!allowed || allowed.indexOf(to) === -1) {
+      const error = new Error('Invalid status transition: ' + (from || '(none)') + ' → ' + (to || '(none)'));
+      error.code = 'invalid_transition';
+      throw error;
+    }
+    return to;
+  }
+
+  function lifecycleLabel(status) {
+    return LIFECYCLE_LABEL[canonicalLifecycleStatus(status)] || '';
+  }
+
+  function validateContractUpload(payload) {
+    const fileName = String(payload?.fileName || '').trim();
+    const fileData = String(payload?.fileData || payload?.contractFileUrl || payload?.fileUrl || '');
+    const mime = String(payload?.mimeType || '').toLowerCase();
+    const nameOk = /\.(pdf|png|jpe?g|webp)$/i.test(fileName);
+    const mimeOk = /^(application\/pdf|image\/(png|jpeg|jpg|webp))$/.test(mime);
+    if (!fileName || !nameOk || (mime && !mimeOk)) {
+      throw new Error('Upload a notarized contract as a PDF or image.');
+    }
+    if (!fileData.startsWith('data:') && !/^https?:\/\//i.test(fileData)) {
+      throw new Error('Choose a notarized contract file to upload.');
+    }
+    const size = Number(payload?.size || payload?.byteLength || 0);
+    if (size > CONTRACT_MAX_BYTES) {
+      throw new Error('File must be 900 KB or smaller.');
+    }
+    if (!size && fileData.startsWith('data:')) {
+      const comma = fileData.indexOf(',');
+      const body = comma >= 0 ? fileData.slice(comma + 1) : fileData;
+      const approx = Math.floor(body.length * 0.75);
+      if (approx > CONTRACT_MAX_BYTES) throw new Error('File must be 900 KB or smaller.');
+    }
+    return { fileName, fileData, mime };
+  }
+
+  function completeJob(record, extra) {
+    if (!record) throw new Error('Missing job request.');
+    if (record.flowStatus === FLOW.JOB_COMPLETED || record.flowStatus === FLOW.RATED_ARCHIVED) return record;
+    assertLifecycleTransition(record.flowStatus, FLOW.JOB_COMPLETED);
+    if (record.deployment) record.deployment.status = 'completed';
+    const message = (extra && extra.clientMessage) || 'This job is marked completed.';
+    record.clientMessage = message;
+    setFlowStatus(record, FLOW.JOB_COMPLETED, { clientMessage: message });
+    addMessage(record, 'system', message);
+    return record;
+  }
+
+  function maybeCompleteIfEnded(record, now) {
+    if (!record) return record;
+    if (record.flowStatus !== FLOW.WORKERS_DEPLOYED && record.flowStatus !== FLOW.JOB_IN_PROGRESS) return record;
+    const end = record.endDate || (record.deployment && record.deployment.endDate);
+    if (!end) return record;
+    const clock = now instanceof Date ? now : new Date();
+    const today = clock.toISOString().slice(0, 10);
+    const endDay = String(end).slice(0, 10);
+    if (!endDay || endDay >= today) return record;
+    return completeJob(record, { clientMessage: 'This job is completed because the end date has passed.' });
+  }
+
   function matchesAgencyFilter(flow, filterKey) {
     if (!filterKey || filterKey === 'all') return true;
     const keys = AGENCY_FILTER_MAP[filterKey.toLowerCase()];
@@ -1673,6 +1813,14 @@
     DAILY_RATE_MAX,
     DAILY_RATE_DEFAULT,
     FLOW,
+    LIFECYCLE,
+    LIFECYCLE_NEXT,
+    assertLifecycleTransition,
+    lifecycleLabel,
+    validateContractUpload,
+    completeJob,
+    maybeCompleteIfEnded,
+    CONTRACT_MAX_BYTES,
     STORAGE_KEY,
     CLIENT_LABELS,
     AGENCY_LABELS,
@@ -1748,4 +1896,7 @@
     cancelClientRequest,
     matchesAgencyFilter,
   };
-})(window);
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = globalThis.JobRequestFlow;
+}

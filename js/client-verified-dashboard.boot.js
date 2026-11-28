@@ -21,7 +21,8 @@
     function leaveOrReloadClient() {
       if (clientBootLeft) return;
       clientBootLeft = true;
-      if (clientSessionReady()) {
+      const ready = clientSessionReady();
+      if (ready) {
         window.location.reload();
         return;
       }
@@ -79,8 +80,8 @@
   const views = {
     dashboard: document.getElementById('dashboardView'),
     requests: document.getElementById('requestsView'),
-    matching: document.getElementById('multiMatchView'),
     crew: document.getElementById('crewView'),
+    agencies: document.getElementById('agenciesView'),
     contracts: document.getElementById('contractsView'),
     messages: document.getElementById('messagesView'),
     analytics: document.getElementById('analyticsView'),
@@ -99,10 +100,6 @@
     document.querySelector(`.nav-links li[data-tab="${viewId}"]`)?.classList.add('active');
     if (viewId === 'profile') loadProfileData();
     try { sessionStorage.setItem('farmez_client_active_view', viewId); } catch (e) { /* ignore */ }
-    const refreshViews = ['dashboard', 'requests', 'matching', 'crew', 'contracts', 'messages', 'analytics'];
-    if (window.clientPortalRefresh && refreshViews.includes(viewId)) {
-      Promise.resolve(window.clientPortalRefresh());
-    }
   }
 
   const featureLock = window.FarmEZFeatureLock?.init({

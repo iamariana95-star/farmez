@@ -26,7 +26,6 @@
   var TAB_LABELS = {
     client: {
       requests: 'Requests',
-      matching: 'Agency Matching',
       crew: 'Matched workers',
       matched: 'Matched Agencies',
       contracts: 'Contracts',
