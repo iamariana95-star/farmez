@@ -3,6 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
     <link rel="stylesheet" href="css/beta-mobile.css">
     <script src="js/session-guard.js?v=20261007d"></script>
     <script>FarmEZSession.guard('client', 'Client_login.html');</script>
@@ -594,6 +596,21 @@
             border-color: #1f7b3e;
             box-shadow: 0 0 0 3px rgba(31, 123, 62, 0.12);
         }
+        .farm-site-card[hidden] { display: none !important; }
+        .farm-step-actions, .request-summary-actions {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 16px;
+        }
+        .request-summary { display: flex; flex-direction: column; gap: 14px; }
+        .request-summary h3 { margin: 0 0 6px; color: #0f4b2b; font-size: 16px; }
+        .request-summary dl { display: grid; grid-template-columns: 140px 1fr; gap: 6px 10px; margin: 0; }
+        .request-summary dt { color: #6f9a7c; font-size: 12px; }
+        .request-summary dd { margin: 0; color: #1c3a2b; font-size: 14px; }
+        .request-summary-farm { border: 1px solid #e2ede5; border-radius: 16px; padding: 14px; }
+        #farmStepModal { z-index: 2400; }
+        #viewRequestModal { z-index: 2600; }
         .farm-site-card-head {
             display: flex;
             align-items: center;
@@ -627,6 +644,17 @@
             font-weight: 600;
         }
 
+        .job-post-extra {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+        .job-post-extra .btn-outline-sm {
+            width: auto;
+            padding: 6px 12px;
+            font-size: 12px;
+        }
         .btn-primary-modal {
             background: #1f7b3e;
             color: white;
@@ -946,6 +974,7 @@
         @media (max-width: 1100px) { .agency-cards-grid, .analytics-grid { grid-template-columns: 1fr; } .messages-layout { grid-template-columns: 1fr; } .two-col-dashboard { grid-template-columns: 1fr; } .help-support-grid { grid-template-columns: 1fr; } }
     </style>
     <link rel="stylesheet" href="css/dashboard-scale.css?v=20261125a">
+    <link rel="stylesheet" href="css/client-job-board.css?v=20261128s">
 </head>
 <body>
 
@@ -988,7 +1017,7 @@
                 <button type="button" class="user-info" id="userInfoBtn" aria-haspopup="true" aria-expanded="false">
                     <div>
                         <span class="user-name" id="userName">Client</span>
-                        <div class="user-role">Verified Farm Owner</div>
+                        <div class="user-role"><i class="fas fa-check-circle" aria-hidden="true"></i> Verified Farm Owner</div>
                     </div>
                     <div class="user-avatar" id="userAvatar">FC</div>
                 </button>
@@ -1125,9 +1154,9 @@
 
         <!-- Requests View -->
         <div id="requestsView" style="display:none;">
-            <div class="dashboard-header-row">
+            <div class="jp-page-head">
                 <div class="welcome-area"><h1>Your Job Postings</h1><p>Post a job, review the matched agencies, compare cost, then select one agency. That agency confirms or declines. You confirm their offer before workers are assigned.</p></div>
-                <button class="post-job-btn" id="requestsPostBtn"><i class="fas fa-plus-circle"></i> Post Job</button>
+                <button class="post-job-btn" id="requestsPostBtn"><i class="fas fa-plus" aria-hidden="true"></i> Post Job</button>
             </div>
             <div id="requestPostingsPane">
                 <div class="posting-toolbar">
@@ -1139,12 +1168,15 @@
                         <button type="button" data-posting-tab="done">Completed</button>
                     </div>
                     <div class="filter-bar" id="jobPostingFilters">
-                        <input type="search" id="jobFilterSearch" placeholder="Search title, location, service, or agency" aria-label="Search job postings">
-                        <input type="date" id="jobFilterFrom" aria-label="Starts from" title="Starts from">
-                        <input type="date" id="jobFilterTo" aria-label="Starts to" title="Starts to">
+                        <label class="jp-search">
+                            <i class="fas fa-search" aria-hidden="true"></i>
+                            <input type="search" id="jobFilterSearch" placeholder="Search title, location, service, or agency" aria-label="Search job postings">
+                        </label>
+                        <input type="date" id="jobFilterFrom" aria-label="Job date range start" title="From">
+                        <input type="date" id="jobFilterTo" aria-label="Job date range end" title="To">
                     </div>
                 </div>
-                <div class="chart-card"><div id="requestsList"></div></div>
+                <div class="chart-card job-board-card"><div id="requestsList"></div></div>
             </div>
             <div id="requestMatchesPane" hidden>
                 <div class="crew-match-head">
@@ -1394,7 +1426,8 @@
 <!-- Modal for posting a job request -->
 <div id="postJobModal" class="modal">
     <div class="modal-content">
-        <h2 style="margin-bottom: 20px; color:#0f4b2b;"><i class="fas fa-clipboard-list"></i> Job Posting</h2>
+        <h2 style="margin-bottom: 8px; color:#0f4b2b;"><i class="fas fa-clipboard-list"></i> Job Posting</h2>
+        <p id="jobPostingFarmLabel" class="form-hint" style="margin:0 0 16px;font-size:12px;color:#6f9a7c;">Farm 1. Add another farm opens this same form again.</p>
         <form id="jobRequestForm">
             <div class="form-group"><label>Job Title *</label><input type="text" id="jobTitle" required></div>
             <div class="form-group">
@@ -1423,20 +1456,44 @@
             </select></div>
             <div class="form-group"><label>Daily rate (₱) *</label><input type="text" inputmode="numeric" id="hourlyRate" autocomplete="off" placeholder="At least 450 per worker" required></div>
             <div class="form-group"><label>Years of experience</label><input type="number" id="experienceYears" min="0" step="1" value="0"></div>
+            <div class="form-group"><label for="workersNeeded">Workers needed *</label><input type="number" id="workersNeeded" min="1" step="1" placeholder="How many workers this farm needs" required></div>
 
-            <!-- Multi-farm / work locations (REVIEW: per-farm worker quotas) -->
-            <div class="form-group farm-sites-block">
-                <label><i class="fas fa-map-marker-alt"></i> Farms / work locations *</label>
-                <p class="form-hint" style="margin:0 0 10px;font-size:12px;color:#6f9a7c;">
-                    Add 1 to 3 farms on this posting. One agency is matched to the whole posting and handles every farm.
-                    <strong>Default (for review):</strong> workers are distributed by your per-farm counts — the agency assigns crew to each farm up to that quota. Total workers = sum across farms.
-                </p>
+            <div class="form-group">
+                <label><i class="fas fa-map-marker-alt"></i> Farm location *</label>
+                <p class="form-hint" style="margin:0 0 10px;font-size:12px;color:#6f9a7c;">Where this farm is. Street, city, and biome are required.</p>
+                <div class="farm-site-grid">
+                    <div>
+                        <label for="farmStreet" style="font-size:12px;">Street *</label>
+                        <input type="text" id="farmStreet" placeholder="Street, sitio, or road" required>
+                    </div>
+                    <div>
+                        <label for="farmBarangay" style="font-size:12px;">Barangay</label>
+                        <input type="text" id="farmBarangay" placeholder="Barangay">
+                    </div>
+                    <div>
+                        <label for="farmCity" style="font-size:12px;">City / municipality *</label>
+                        <input type="text" id="farmCity" placeholder="e.g. Bacolod City" required>
+                    </div>
+                    <div>
+                        <label for="farmProvince" style="font-size:12px;">Province</label>
+                        <input type="text" id="farmProvince" placeholder="e.g. Negros Occidental">
+                    </div>
+                </div>
+                <label for="farmBiome" style="font-size:12px;display:block;margin-top:8px;">Biome *</label>
+                <select id="farmBiome" required>
+                    <option value="">Select a biome</option>
+                    <option>Lowland</option>
+                    <option>Upland</option>
+                    <option>Coastal</option>
+                    <option>Rice plain</option>
+                    <option>Plantation</option>
+                    <option>Pasture</option>
+                    <option>Forest edge</option>
+                    <option>Mixed</option>
+                </select>
+                <label for="farmLandmark" style="font-size:12px;display:block;margin-top:8px;">Landmark or extra detail</label>
+                <input type="text" id="farmLandmark" placeholder="Near the irrigation canal, north of the highway">
                 <input type="hidden" id="workerDistributionMode" value="per_farm_quota">
-                <div id="farmSitesList" class="farm-sites-list"></div>
-                <button type="button" id="addFarmSiteBtn" class="btn-outline-sm" style="margin-top:8px;"><i class="fas fa-plus"></i> Add another farm</button>
-                <p class="form-hint" style="margin:10px 0 0;font-size:12px;color:#6f9a7c;">Total workers for this request: <strong id="farmSitesTotalWorkers">0</strong></p>
-                <!-- Backward-compatible fields kept in sync with the primary (first) farm -->
-                <input type="hidden" id="workersNeeded" value="0">
                 <input type="hidden" id="workLocation" value="">
                 <input type="hidden" id="latitude" value="">
                 <input type="hidden" id="longitude" value="">
@@ -1451,8 +1508,23 @@
             </div>
             <p class="form-hint" style="margin:-8px 0 16px;font-size:12px;color:#6f9a7c;">The dates are the job days. Clock in and clock out are the daily times for the workers.</p>
             <div class="form-group"><label>Additional Notes</label><textarea rows="3" id="notes" placeholder="Shift preferences, equipment access, safety requirements..."></textarea></div>
+            <div class="job-post-extra">
+                <button type="button" id="viewRequestBtn" class="btn-outline-sm"><i class="fas fa-eye"></i> View request</button>
+                <button type="button" id="addFarmSiteBtn" class="btn-outline-sm"><i class="fas fa-plus"></i> Add another farm</button>
+                <button type="button" id="previousFarmBtn" class="btn-outline-sm" hidden><i class="fas fa-arrow-left"></i> Previous farm</button>
+            </div>
             <button type="submit" class="btn-primary-modal"><i class="fas fa-check"></i> Confirm</button>
         </form>
+    </div>
+</div>
+
+<div id="viewRequestModal" class="modal" aria-hidden="true">
+    <div class="modal-content" role="dialog" aria-labelledby="viewRequestTitle">
+        <h2 id="viewRequestTitle" style="margin-bottom: 16px; color:#0f4b2b;"><i class="fas fa-clipboard-check"></i> Your job postings</h2>
+        <div id="viewRequestBody" class="request-summary"></div>
+        <div class="request-summary-actions">
+            <button type="button" id="closeViewRequestBtn" class="btn-outline-sm">Back to form</button>
+        </div>
     </div>
 </div>
 
@@ -1477,11 +1549,11 @@
             <div class="crew-match-head">
                 <p class="crew-match-kicker">Best matches</p>
                 <h2>Crews that fit your posted job</h2>
-                <p id="matchResultsSubtitle">One Top 5 list for this posting. An agency is listed only when it can cover every farm. Score is the average of the per-farm match.</p>
+                <p id="matchResultsSubtitle" hidden style="display:none;"></p>
             </div>
             <button type="button" id="closeMatchResultsBtn" aria-label="Close"><i class="fas fa-times"></i></button>
         </div>
-        <div id="matchResultsJobSummary" class="crew-match-job"></div>
+        <div id="matchResultsJobSummary" class="crew-match-job" hidden style="display:none;"></div>
         <div id="matchResultsList"></div>
         <div id="matchOtherAgencies">
             <h3>Other agencies</h3>
@@ -1674,7 +1746,7 @@
 <script src="js/farmez-mock-registry.js"></script>
 <script src="js/farmez-notifications.js?v=20261028ax"></script>
 <script src="js/farmez-support-tickets.js"></script>
-<script src="js/job-request-flow.js?v=20261128d"></script>
+<script src="js/job-request-flow.js?v=20261128w"></script>
 <script src="js/posting-validation.js?v=20261128d"></script>
 <script src="js/posting-match-service.js?v=20261128d"></script>
 <script src="js/partnership-service.js?v=20261128d"></script>
@@ -1683,7 +1755,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/client-verified-portal.js?v=20261128e"></script>
-    <script src="js/client-verified-dashboard.boot.js?v=20261128e"></script>
+<script src="js/client-verified-portal.js?v=20261128x"></script>
+    <script src="js/client-verified-dashboard.boot.js?v=20261128w"></script>
 </body>
 </html>

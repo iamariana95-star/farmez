@@ -264,9 +264,7 @@
 
   function openPostJobModal() {
     stopNumberWheel('experienceYears');
-    if (!document.querySelector('#farmSitesList .farm-site-card')) {
-      window.ClientVerifiedPortal?.renderFarmSites?.();
-    }
+    window.ClientVerifiedPortal?.renderFarmSites?.();
     if (postJobModal) postJobModal.style.display = 'flex';
   }
 

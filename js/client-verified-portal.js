@@ -54,6 +54,7 @@
     jobPostingFilter: { search: '', status: '', from: '', to: '' },
     requestPane: 'postings',
     postingStatusTab: 'all',
+    jobPostingPage: 1,
     useDatabase: false,
     myAgencyTab: 'active',
     myAgencyDetailId: '',
@@ -1064,33 +1065,8 @@
     return rows.slice(0, cap);
   }
 
-  function topWorkersHtml(job, workers) {
-    const list = Array.isArray(workers) ? workers : [];
-    if (!list.length) {
-      return `<div class="no-match-panel" style="margin-top:10px;">
-        <p><strong>No workers currently satisfy this request.</strong> No available crew matched the skills, experience, or location closely enough. You can still browse agencies below or widen the job requirements.</p>
-      </div>`;
-    }
-    const rows = list.map((worker, index) => {
-      const years = Number(worker.experience) || 0;
-      const rate = Number(worker.dailyRate) > 0 ? `₱${Number(worker.dailyRate).toLocaleString('en-PH')}/day` : 'Rate not listed';
-      const skills = (worker.skills || []).slice(0, 4).join(', ') || 'Skills not listed';
-      const note = worker.fitsSkills ? 'Meets skills' : 'Closest available';
-      return `<li style="margin:6px 0;">
-        <strong>#${index + 1} ${escapeHtml(worker.fullName || 'Worker')}</strong>
-        · ${escapeHtml(worker.agencyName || 'Agency')}
-        · ${escapeHtml(skills)}
-        · ${escapeHtml(worker.location || 'Location not listed')}
-        · ${escapeHtml(rate)}
-        · ${years} ${years === 1 ? 'year' : 'years'}
-        · <em>${worker.compatibility}%</em>
-        · ${escapeHtml(note)}
-      </li>`;
-    }).join('');
-    return `<div class="top-workers-panel" style="margin-top:12px;">
-      <p style="font-size:13px;color:#0f4b2b;margin:0 0 6px;"><strong>Top ${list.length} workers closest to your requirements</strong> (rule-based)</p>
-      <ol style="margin:0;padding-left:18px;font-size:13px;color:#1c3a2b;">${rows}</ol>
-    </div>`;
+  function topWorkersHtml() {
+    return '';
   }
 
   function fittingWorkersHtml(job, agency) {
@@ -1183,6 +1159,55 @@
     return [...ids];
   }
 
+  /** Closest catalog agencies for this posting. Does not require every-farm coverage or a score floor. */
+  function closestCatalogAgencies(job, limit) {
+    const cap = Math.max(1, Number(limit) || 5);
+    const excluded = new Set(declinedAgencyIdsForJob(job).map(String));
+    const helper = window.FarmEZPostingValidation;
+    const farms = helper && typeof helper.farmsFromPosting === 'function'
+      ? helper.farmsFromPosting(job || {})
+      : (Array.isArray(job?.farms) ? job.farms : (Array.isArray(job?.farmSites) ? job.farmSites : []));
+    const matcher = window.FarmEZPostingMatch;
+    const catalog = getAgencyCatalog().map((agency) => normalizeAgencyCard(agency)).filter(Boolean);
+    const eligible = catalog.filter((agency) => {
+      const id = String(agency.id || '');
+      return !id || !excluded.has(id);
+    });
+    const pool = eligible.length ? eligible : catalog;
+    const rows = pool.map((agency) => {
+      let perFarmScores = null;
+      let breakdown = null;
+      let score = 0;
+      if (farms.length && matcher && typeof matcher.jobForFarm === 'function') {
+        perFarmScores = farms.map((farm) => {
+          const result = scoreAgencyMatch(matcher.jobForFarm(job || {}, farm), agency);
+          if (!breakdown) breakdown = result.breakdown;
+          return Number(result.score) || 0;
+        });
+        score = perFarmScores.reduce((sum, value) => sum + value, 0) / perFarmScores.length;
+      } else {
+        const result = scoreAgencyMatch(job, agency);
+        score = Number(result.score) || 0;
+        breakdown = result.breakdown;
+      }
+      const rounded = Math.round(score * 10) / 10;
+      return {
+        ...agency,
+        compatibility: rounded,
+        score: rounded,
+        perFarmScores,
+        breakdown,
+        matchOk: true,
+      };
+    });
+    rows.sort((a, b) => {
+      const diff = (Number(b.score) || 0) - (Number(a.score) || 0);
+      if (diff) return diff;
+      return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+    return rows.slice(0, cap);
+  }
+
   function matchAgenciesForJob(job) {
     const matcher = window.FarmEZPostingMatch;
     if (matcher && typeof matcher.getTopAgenciesForPosting === 'function') {
@@ -1197,24 +1222,27 @@
         console.warn('Posting match failed', err);
         ranked = [];
       }
-      const top = ranked.map((row) => {
-        const normalized = normalizeAgencyCard(row.agency) || row.agency;
-        return {
-          ...normalized,
-          compatibility: Math.round(Number(row.score) || 0),
-          score: row.score,
-          perFarmScores: row.perFarmScores,
-          rating: row.rating,
-          matchOk: true,
-          matchLabel: 'Covers all farms',
-        };
-      });
+      const covered = ranked.length > 0;
+      const top = covered
+        ? ranked.map((row) => {
+          const normalized = normalizeAgencyCard(row.agency) || row.agency;
+          return {
+            ...normalized,
+            compatibility: Math.round(Number(row.score) || 0),
+            score: row.score,
+            perFarmScores: row.perFarmScores,
+            rating: row.rating,
+            matchOk: true,
+            matchLabel: 'Covers all farms',
+          };
+        })
+        : closestCatalogAgencies(job, 5);
       state.matches[job.id] = top;
       state.matchMeta = state.matchMeta || {};
       state.matchMeta[job.id] = {
-        softFallback: false,
+        softFallback: !covered && top.length > 0,
         totalRanked: top.length,
-        qualifyingCount: top.length,
+        qualifyingCount: ranked.length,
         postingWide: true,
         topWorkers: [],
       };
@@ -1701,10 +1729,10 @@
         <div class="crew-fit-rating"><span><i aria-hidden="true">★</i> ${escapeHtml(rating.label)}</span><small>${escapeHtml(rating.years)}</small></div>
       </footer>
       <div class="crew-fit-actions">
-        <button type="button" class="crew-fit-primary" data-action="view-comparison" data-agency-id="${escapeHtml(agency.id)}"${jobAttr}>View details</button>
+        <button type="button" class="crew-fit-ghost" data-action="view-comparison" data-agency-id="${escapeHtml(agency.id)}"${jobAttr}>View details</button>
         <button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">Profile</button>
         <button type="button" class="crew-fit-ghost" data-action="chat-now" data-agency-id="${escapeHtml(agency.id)}"${jobAttr}>Chat</button>
-        ${options.showSend !== false && jobId ? `<button type="button" class="crew-fit-ghost" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}"${jobAttr} ${blocked ? 'disabled' : ''}>${chosen ? 'Selected' : locked ? 'Closed' : 'Select'}</button>` : ''}
+        ${options.showSend !== false && jobId ? `<button type="button" class="crew-fit-primary" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}"${jobAttr} ${blocked || chosen ? 'disabled' : ''}>${chosen ? 'Selected' : locked ? 'Closed' : 'Select agency'}</button>` : ''}
       </div>
     </article>`;
   }
@@ -1799,38 +1827,85 @@
     return '';
   }
 
+  function postingDateKey(value) {
+    const match = String(value || '').trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    return match ? match[1] : '';
+  }
+
+  function postingDateObject(value) {
+    const key = postingDateKey(value);
+    if (key) {
+      const [year, month, day] = key.split('-').map(Number);
+      return new Date(year, month - 1, day);
+    }
+    if (!value) return null;
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
+  function postingDateText(value) {
+    const date = postingDateObject(value);
+    if (!date) return '';
+    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  }
+
+  /** Visual stage for the job board. Declined stays its own color; the Sent pill still includes it. */
+  function postingStage(job) {
+    const status = String(job.status || '');
+    const flows = flowsForJob(job).map((flow) => String(flow.flowStatus || ''));
+    const has = (...keys) => flows.some((item) => keys.includes(item));
+    if (has('rejected') || /declined/i.test(status)) return 'declined';
+    if (
+      has('job_completed', 'rated_archived', 'terminated_by_parties')
+      || /completed|rated|ended|cancelled/i.test(status)
+    ) return 'completed';
+    if (
+      has('job_in_progress', 'workers_deployed', 'extension_pending')
+      || /job in progress|^active$|workers deployed|assigned workers|extension pending/i.test(status)
+    ) return 'active';
+    if (
+      has('agency_approved', 'offer_confirmed', 'workers_confirmed', 'contract_pending_review', 'revision_requested', 'agreement_confirmed')
+      || /agency approved|offer confirmed|workers confirmed|contract pending|revision requested|agreement confirmed/i.test(status)
+    ) return 'approved';
+    if (
+      has('request_sent', 'waiting', 'offer_pending')
+      || /request sent|sent to agency|waiting for agency|offer pending|agency selected/i.test(status)
+    ) return 'sent';
+    return 'posted';
+  }
+
+  function postingFilterTab(job) {
+    const stage = postingStage(job);
+    if (stage === 'declined' || stage === 'sent') return 'sent';
+    if (stage === 'completed') return 'done';
+    if (stage === 'posted') return 'matching';
+    return stage;
+  }
+
   function jobMatchesPostingFilter(job) {
     const filter = state.jobPostingFilter || {};
     const search = String(filter.search || '').trim().toLowerCase();
     if (search) {
       const flowAgencies = flowsForJob(job).map((f) => f.agencyName || '').join(' ');
-      const hay = [job.title, job.location, job.workType, job.agencyName, flowAgencies, job.status, job.farmCategory, ...(job.skills || [])]
+      const siteText = (job.farmSites || []).map((site) => `${site.name || ''} ${site.location || ''}`).join(' ');
+      const hay = [job.title, job.location, siteText, job.workType, job.agencyName, flowAgencies, job.status, job.farmCategory, ...(job.skills || [])]
         .join(' ')
         .toLowerCase();
       if (!hay.includes(search)) return false;
     }
     if (filter.status && job.status !== filter.status) return false;
-    if (filter.from && job.startDate && job.startDate < filter.from) return false;
-    if (filter.to && job.startDate && job.startDate > filter.to) return false;
+    const from = postingDateKey(filter.from);
+    const to = postingDateKey(filter.to);
+    if (from || to) {
+      const start = postingDateKey(job.startDate);
+      const end = postingDateKey(job.endDate) || start;
+      if (!start) return false;
+      if (from && end < from) return false;
+      if (to && start > to) return false;
+    }
     const tab = state.postingStatusTab || 'all';
     if (tab === 'all') return true;
-    const status = String(job.status || '');
-    const flows = flowsForJob(job).map((flow) => String(flow.flowStatus || ''));
-    const has = (...keys) => flows.some((item) => keys.includes(item));
-    if (tab === 'done') {
-      return has('job_completed', 'rated_archived', 'terminated_by_parties') || /completed|rated|ended|cancelled/i.test(status);
-    }
-    if (tab === 'active') {
-      return has('job_in_progress', 'workers_deployed', 'extension_pending', 'agreement_confirmed')
-        || /job in progress|^active$|workers deployed|assigned workers|agreement confirmed|extension pending/i.test(status);
-    }
-    if (tab === 'approved') {
-      return has('agency_approved', 'offer_confirmed', 'workers_confirmed', 'contract_pending_review', 'revision_requested', 'agreement_confirmed', 'workers_deployed', 'job_in_progress', 'extension_pending', 'job_completed', 'rated_archived')
-        || /approved|offer confirmed|workers confirmed|contract|agreement|deployed|assigned workers|in progress|^active$|completed/i.test(status);
-    }
-    if (tab === 'sent') return has('request_sent', 'waiting', 'offer_pending') || /sent|selected|waiting|offer pending/i.test(status);
-    if (tab === 'matching') return has('request_posted', 'matched_agencies_found') || /match|posted/i.test(status);
-    return true;
+    return postingFilterTab(job) === tab;
   }
 
   function syncJobStatusFilter() {
@@ -1865,14 +1940,25 @@
     const priorRating = canRate ? existingJobRating(j, j.agencyId) : null;
     if (!canRate || priorRating) actions = actions.filter((a) => a !== 'Rate Agency');
     const agreed = agreementFlows().some((flow) => flow.jobId === j.id);
+    const stage = postingStage(j);
+    const agreementInPlace = !!j.agencyId && (agreed || stage === 'approved' || stage === 'active' || stage === 'completed');
+    const browse = agreementInPlace ? '' : `
+      <button type="button" class="btn-outline-sm" data-action="view-matches" data-job-id="${j.id}">View agencies</button>
+      <button type="button" class="btn-outline-sm" data-action="compare-costs" data-job-id="${j.id}">Compare prices</button>`;
+    const review = actions.includes('Review Agreement')
+      ? `<button type="button" class="btn-outline-sm" data-action="review-contract" data-job-id="${j.id}">Review Agreement</button>`
+      : '';
+    const note = signedFlow?.contract?.fileName
+      ? `<p class="request-status-msg" style="font-size:13px;color:#0f4b2b;margin-top:8px;"><strong>Signed scan:</strong> ${escapeHtml(signedFlow.contract.fileName)}${signedFlow.contract.fileOmitted ? ` — ${escapeHtml(signedFlow.contract.omitReason || 'The file was too large to open. Ask the agency for a smaller PDF.')}` : ''}</p>`
+      : (canUploadScan ? '<span class="wait-contract">Sign face to face, then upload the signed scan in Contract Vault</span>' : '');
     return `
-      <button type="button" class="btn-outline-sm" data-action="view-matches" data-job-id="${j.id}">View Matches</button>
-      <button type="button" class="btn-outline-sm" data-action="compare-costs" data-job-id="${j.id}">Compare and confirm</button>
+      ${browse}
+      <span class="jp-action-pair">
       <button type="button" class="btn-primary-sm" data-action="chat-job" data-job-id="${j.id}">Message Agency</button>
+        ${review}
+      </span>
       ${actions.includes('Confirm Agency') ? `<button type="button" class="btn-primary-sm" data-action="confirm-agency" data-job-id="${j.id}">Confirm agency</button>` : ''}
       ${actions.includes('Confirm Offer') ? `<button type="button" class="btn-primary-sm" data-action="confirm-offer" data-job-id="${j.id}">Confirm Offer</button>` : ''}
-      ${signedFlow?.contract?.fileName ? `<p class="request-status-msg" style="font-size:13px;color:#0f4b2b;margin-top:8px;"><strong>Signed scan:</strong> ${escapeHtml(signedFlow.contract.fileName)}${signedFlow.contract.fileOmitted ? ` — ${escapeHtml(signedFlow.contract.omitReason || 'The file was too large to open. Ask the agency for a smaller PDF.')}` : ''}</p>` : (canUploadScan ? '<span class="wait-contract">Sign face to face, then upload the signed scan in Contract Vault</span>' : '')}
-      ${actions.includes('Review Agreement') ? `<button type="button" class="btn-outline-sm" data-action="review-contract" data-job-id="${j.id}">Review Agreement</button>` : ''}
       ${actions.includes('Upload Signed Scan') ? `<button type="button" class="btn-primary-sm" data-action="upload-signed-scan" data-job-id="${j.id}">Upload signed scan</button>` : ''}
       ${agreed ? `<button type="button" class="btn-outline-sm" data-action="open-agreement" data-job-id="${escapeHtml(j.id)}" data-agency-id="${escapeHtml(j.agencyId || '')}">Agreement</button>` : ''}
       ${actions.includes('View Assignment') || actions.includes('View Deployment Details') ? `<button type="button" class="btn-outline-sm" data-action="view-deployment" data-job-id="${j.id}">Assigned workers</button>` : ''}
@@ -1882,7 +1968,190 @@
       ${actions.includes('Confirm Extension') ? `<button type="button" class="btn-primary-sm" data-action="confirm-extension" data-job-id="${j.id}">Confirm Extension</button>` : ''}
       ${actions.includes('Decline Extension') ? `<button type="button" class="btn-outline-sm" data-action="decline-extension" data-job-id="${j.id}">Decline Extension</button>` : ''}
       ${canRate && !priorRating ? `<button type="button" class="btn-outline-sm" data-action="rate-agency" data-agency-id="${escapeHtml(j.agencyId)}" data-agency-name="${escapeHtml(j.agencyName || '')}" data-job-id="${escapeHtml(j.id)}">Rate agency</button>` : ''}
-      ${settlementActionButton(j)}`;
+      ${settlementActionButton(j)}
+      ${note}`;
+  }
+
+  function postingTimelineHtml(job) {
+    const startText = postingDateText(job.startDate);
+    const endText = postingDateText(job.endDate);
+    let range = 'Dates not set';
+    if (startText && endText && postingDateKey(job.startDate) !== postingDateKey(job.endDate)) {
+      const start = postingDateObject(job.startDate);
+      const end = postingDateObject(job.endDate);
+      if (start && end && start.getFullYear() === end.getFullYear()) {
+        const startShort = start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        range = `${startShort} – ${endText}`;
+      } else {
+        range = `${startText} – ${endText}`;
+      }
+    } else if (startText) {
+      range = startText;
+    }
+    const startKey = postingDateKey(job.startDate);
+    const endKey = postingDateKey(job.endDate);
+    const days = startKey && endKey ? inclusiveDayCount(startKey, endKey) : 0;
+    const duration = days
+      ? `<span class="jp-duration">${days} day${days === 1 ? '' : 's'} duration</span>`
+      : '';
+    return `<div class="jp-dates">${escapeHtml(range)}</div>${duration}`;
+  }
+
+  function postingLocationHtml(job) {
+    const text = String(job.location || '').trim();
+    const parts = text.split(',').map((part) => part.trim()).filter(Boolean);
+    const mainText = cityLabel(text);
+    let sub = '';
+    if (parts.length > 1 && mainText) {
+      const idx = parts.findIndex((part) => part === mainText || part.replace(/-\d+$/, '') === mainText);
+      if (idx > 0) sub = parts.slice(0, idx).join(', ');
+    }
+    const siteName = String(job.farmSites && job.farmSites[0] && job.farmSites[0].name || '').trim();
+    if (!sub && siteName && siteName !== 'Primary farm' && siteName.toLowerCase() !== String(mainText || '').toLowerCase()) {
+      sub = siteName;
+    }
+    const subHtml = sub ? `<span class="jp-loc-sub">${escapeHtml(sub)}</span>` : '';
+    return `<div class="jp-loc-main">${locationHtml(job)}</div>${subHtml}`;
+  }
+
+  function postingWorkerFill(job) {
+    const needed = Math.max(0, Number(job.workersNeeded) || 0);
+    const flow = primaryFlowForJob(job);
+    const dep = flow && flow.deployment ? flow.deployment : null;
+    const detail = job.deploymentDetails || null;
+    const tracks = Array.isArray(dep && dep.workerTracks) ? dep.workerTracks.length
+      : (Array.isArray(detail && detail.workerTracks) ? detail.workerTracks.length : 0);
+    const ids = Array.isArray(dep && dep.workerIds) ? dep.workerIds.length
+      : (Array.isArray(detail && detail.workerIds) ? detail.workerIds.length : 0);
+    const explicit = [dep && dep.workersAssigned, detail && detail.workersAssigned, job.workersAssigned]
+      .map((value) => (value == null || value === '' ? null : Number(value)))
+      .filter((value) => Number.isFinite(value) && value > 0);
+    let filled = null;
+    if (tracks || ids) filled = Math.max(tracks, ids, explicit[0] || 0);
+    else if (explicit.length) filled = explicit[0];
+    return { needed, filled };
+  }
+
+  function postingWorkersHtml(job) {
+    const fill = postingWorkerFill(job);
+    if (!fill.needed && fill.filled == null) return '<span class="jp-worker-label">—</span>';
+    const known = fill.filled != null;
+    const label = known
+      ? `${fill.filled} / ${fill.needed || fill.filled} filled`
+      : `${fill.needed} Needed`;
+    const pct = known && fill.needed
+      ? Math.max(0, Math.min(100, Math.round((fill.filled / fill.needed) * 100)))
+      : 0;
+    return `<div class="jp-worker-label">${escapeHtml(label)}</div><span class="jp-bar" aria-hidden="true"><span style="width:${pct}%"></span></span>`;
+  }
+
+  function postingAgencyHtml(job) {
+    const stage = postingStage(job);
+    const flow = primaryFlowForJob(job);
+    const flows = flowsForJob(job).filter((item) => item.agencyName || item.agencyId);
+    const offerPay = Number(flow && flow.offer && flow.offer.workerDailySalary);
+    const pay = Number.isFinite(offerPay) && offerPay > 0 ? formatPeso(offerPay) : '';
+    let title = 'No agency selected';
+    let sub = '';
+    if (stage === 'declined') {
+      const name = (flow && flow.agencyName) || job.agencyName;
+      title = name && name !== '—' ? name : 'Agency declined';
+      sub = 'Declined';
+    } else if (stage === 'sent') {
+      title = 'Pending agency acceptance';
+      const names = [...new Set(flows.map((item) => String(item.agencyName || '').trim()).filter((name) => name && name !== '—'))];
+      sub = names.join(', ');
+    } else if (flow && flow.agencyName && flow.agencyName !== '—') {
+      title = flow.agencyName;
+      if (pay) sub = /pending/i.test(String(job.status || '')) ? `Offer: ${pay}` : `Offer confirmed: ${pay}`;
+    } else if (job.agencyName && job.agencyName !== '—') {
+      title = job.agencyName;
+      if (pay) sub = `Offer: ${pay}`;
+    } else {
+      const matched = Array.isArray(state.matches && state.matches[job.id]) ? state.matches[job.id].length : 0;
+      title = matched
+        ? `${matched} ${matched === 1 ? 'agency matched' : 'agencies matched'}`
+        : 'Matching agencies';
+    }
+    if (!sub && agreementFlows().some((item) => item.jobId === job.id)) sub = 'Agreement in place';
+    if (!sub) {
+      const prior = existingJobRating(job, job.agencyId);
+      const score = Number(prior && prior.score);
+      if (score) sub = `Your rating: ${score}/5`;
+    }
+    const subHtml = sub ? `<span class="jp-agency-sub">${escapeHtml(sub)}</span>` : '';
+    return `<div class="jp-agency-title">${escapeHtml(title)}</div>${subHtml}`;
+  }
+
+  function postingPrimaryButton(job) {
+    const stage = postingStage(job);
+    const actions = getActionsForStatus(job.status);
+    const id = escapeHtml(job.id);
+    const signed = contractFlowForJob(job);
+    if (stage === 'completed' && (actions.includes('Confirm Completion') || settlementActionButton(job))) {
+      return `<button type="button" class="jp-btn" data-action="confirm-completion" data-job-id="${id}">Payment</button>`;
+    }
+    if ((signed && signed.contract && signed.contract.fileName) || actions.includes('Review Agreement')) {
+      return `<button type="button" class="jp-btn" data-action="review-contract" data-job-id="${id}">Contract</button>`;
+    }
+    if (actions.includes('Confirm Offer')) {
+      return `<button type="button" class="jp-btn" data-action="confirm-offer" data-job-id="${id}">Confirm</button>`;
+    }
+    if (actions.includes('Confirm Agency')) {
+      return `<button type="button" class="jp-btn" data-action="confirm-agency" data-job-id="${id}">Confirm</button>`;
+    }
+    if (stage === 'sent' && actions.includes('Cancel Request')) {
+      return `<button type="button" class="jp-btn is-text" data-action="job-menu" data-act="Cancel Request" data-job-id="${id}">Cancel</button>`;
+    }
+    if (stage === 'active' && (actions.includes('View Assignment') || actions.includes('View Deployment Details'))) {
+      return `<button type="button" class="jp-btn" data-action="view-deployment" data-job-id="${id}">View</button>`;
+    }
+    if (stage === 'posted' || stage === 'declined') {
+      return `<button type="button" class="jp-btn" data-action="view-matches" data-job-id="${id}">View</button>`;
+    }
+    return `<button type="button" class="jp-btn" data-action="open-job" data-job-id="${id}">View</button>`;
+  }
+
+  function postingRowHtml(job) {
+    const stage = postingStage(job);
+    const service = String(job.workType || (job.skills && job.skills[0]) || '').trim();
+    const serviceHtml = service
+      ? `<span class="jp-service"><i class="jp-dot" aria-hidden="true"></i>${escapeHtml(service)}</span>`
+      : '';
+    const note = job.clientMessage
+      ? `<span class="jp-note">${escapeHtml(String(job.clientMessage))}</span>`
+      : '';
+    const id = escapeHtml(job.id);
+    return `<tr class="jp-row confirm-row stage-${stage}" role="button" tabindex="0" data-action="open-job" data-job-id="${id}" aria-label="Review ${escapeHtml(job.title)}">
+      <td class="jp-title"><strong>${escapeHtml(job.title)}</strong>${serviceHtml}${note}</td>
+      <td class="jp-loc">${postingLocationHtml(job)}</td>
+      <td class="jp-workers">${postingWorkersHtml(job)}</td>
+      <td class="jp-agency">${postingAgencyHtml(job)}</td>
+      <td class="jp-time">${postingTimelineHtml(job)}</td>
+      <td><span class="jp-badge"><i aria-hidden="true"></i>${escapeHtml(job.status || '—')}</span></td>
+    </tr>
+    <tr class="jp-actions-row">
+      <td colspan="6"><div class="jp-action-bar">${jobActionButtons(job)}</div></td>
+    </tr>`;
+  }
+
+  function postingPageButtons(current, count) {
+    const numbers = [];
+    if (count <= 7) {
+      for (let n = 1; n <= count; n += 1) numbers.push(n);
+    } else {
+      const keep = [1, count, current - 1, current, current + 1].filter((n, index, list) => n >= 1 && n <= count && list.indexOf(n) === index);
+      keep.sort((a, b) => a - b);
+      keep.forEach((n, index) => {
+        if (index && n - keep[index - 1] > 1) numbers.push('…');
+        numbers.push(n);
+      });
+    }
+    return numbers.map((item) => {
+      if (item === '…') return '<span class="jp-ellipsis" aria-hidden="true">…</span>';
+      const currentPage = item === current;
+      return `<button type="button" class="${currentPage ? 'is-current' : ''}" data-job-page="${item}"${currentPage ? ' aria-current="page"' : ''}>${item}</button>`;
+    }).join('');
   }
 
   function renderRequestsView() {
@@ -1891,29 +2160,47 @@
     if (!el) return;
     syncJobStatusFilter();
     const visibleJobs = dedupeJobs(state.jobs).filter(jobMatchesPostingFilter);
-    el.innerHTML = visibleJobs.length
-      ? visibleJobs.map((j) => {
-        const msg = j.clientMessage ? `<p class="request-status-msg" style="font-size:13px;color:#6f5a1c;background:#fff8e6;padding:8px 12px;border-radius:8px;margin-top:8px;">${escapeHtml(j.clientMessage)}</p>` : '';
-        const canRate = jobRatesAllowed(j, j.agencyId);
-        const priorRating = canRate ? existingJobRating(j, j.agencyId) : null;
-        const ratingNote = priorRating
-          ? `<p style="font-size:13px;color:#0f4b2b;margin-top:6px;"><strong>Your rating:</strong> ${yourRatingHtml(priorRating)}</p>`
-          : '';
-        const agreed = agreementFlows().some((flow) => flow.jobId === j.id);
-        const agreedNote = agreed
-          ? '<p style="font-size:12px;color:#0f4b2b;margin-top:6px;"><strong>Agreement in place</strong> with this agency.</p>'
-          : '';
-        return `
-        <div class="request-card confirm-row" role="button" tabindex="0" data-action="open-job" data-job-id="${escapeHtml(j.id)}" aria-label="Review ${escapeHtml(j.title)}">
-          <div><h4>${escapeHtml(j.title)}</h4>${jobNeedLine(j)}${scheduleCardHtml(j)}<p style="font-size:12px;color:#6f9a7c;">Posted ${escapeHtml(formatTime(j.datePosted) || formatDate(j.datePosted))}</p>${sentAgenciesLine(j)}${approvedAgenciesLine(j)}${agreedNote}${ratingNote}${msg}</div>
-          <span class="status-badge ${statusClass(j.status)}">${escapeHtml(j.status)}</span>
-          <div class="request-card-actions">${jobActionButtons(j)}</div>
+    const pageSize = 5;
+    const total = visibleJobs.length;
+    const pageCount = Math.max(1, Math.ceil(total / pageSize));
+    let page = Number(state.jobPostingPage) || 1;
+    if (page > pageCount) page = pageCount;
+    if (page < 1) page = 1;
+    state.jobPostingPage = page;
+    const startIndex = total ? (page - 1) * pageSize : 0;
+    const pageJobs = visibleJobs.slice(startIndex, startIndex + pageSize);
+    const from = total ? startIndex + 1 : 0;
+    const to = total ? startIndex + pageJobs.length : 0;
+    const noun = total === 1 ? 'posting' : 'postings';
+    const rows = pageJobs.length
+      ? pageJobs.map(postingRowHtml).join('')
+      : `<tr><td class="jp-empty" colspan="6">${state.jobs.length ? 'No job postings match this filter.' : 'No job postings yet. Post your first job to get started.'}</td></tr>`;
+    el.innerHTML = `
+      <div class="jp-scroll">
+        <table class="jp-table">
+          <thead>
+            <tr>
+              <th>Job Title &amp; Service</th>
+              <th>Location</th>
+              <th>Workers</th>
+              <th>Agency &amp; Quotes</th>
+              <th>Timeline</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      <div class="jp-footer">
+        <span>Showing ${from} to ${to} of ${total} ${noun}</span>
+        <nav class="jp-pages" aria-label="Job postings pages">
+          <button type="button" data-job-page="prev"${page <= 1 ? ' disabled' : ''}>Previous</button>
+          ${postingPageButtons(page, total ? pageCount : 1)}
+          <button type="button" data-job-page="next"${page >= pageCount || !total ? ' disabled' : ''}>Next</button>
+        </nav>
         </div>`;
-      }).join('')
-      : (state.jobs.length
-        ? '<p class="empty-note">No job postings match this filter.</p>'
-        : '<p class="empty-note">No job postings yet. Post your first job to get started.</p>');
     fillCityLabels(el);
+    bindActionMenus();
   }
 
   function renderMatchedView() {
@@ -2677,7 +2964,11 @@
   }
 
   function syncMessagesNav(unreadCount) {
-    document.querySelector('.nav-links li[data-tab="messages"]')?.classList.toggle('has-unread', unreadCount > 0);
+    const li = document.querySelector('.nav-links li[data-tab="messages"]');
+    if (!li) return;
+    const count = Number(unreadCount) || 0;
+    li.classList.toggle('has-unread', count > 0);
+    li.querySelector('.nav-unread-count')?.remove();
   }
 
   function acknowledgeOpenClientThread() {
@@ -3484,6 +3775,13 @@
         if (!job) return;
         const priorRating = existingJobRating(job, job.agencyId);
         const actions = getActionsForStatus(job.status).filter((name) => name !== 'Rate Agency' || (jobRatesAllowed(job, job.agencyId) && !priorRating));
+        if (btn.classList.contains('jp-action-menu')) {
+          const signed = contractFlowForJob(job);
+          if (signed?.contract?.fileName && !actions.includes('Review Agreement')) actions.unshift('Review Agreement');
+          ['Message Agency', 'Compare and confirm', 'View Matches'].forEach((name) => {
+            if (!actions.includes(name)) actions.unshift(name);
+          });
+        }
         const scoreNote = priorRating ? `<p style="margin:0 0 10px;text-align:left;">Your rating: ${yourRatingHtml(priorRating)}</p>` : '';
         Swal.fire({
           title: 'Actions',
@@ -3505,12 +3803,21 @@
 
   function handleJobAction(job, action) {
     const Flow = flowApi();
+    if (action === 'Compare and confirm') {
+      matchAgenciesForJob(job);
+      openCompareAgencies(job);
+      return;
+    }
     if (action === 'View Matches' || action === 'Select Another Agency') {
       state.viewingMatchJobId = job.id;
       state.activeJobId = job.id;
       if (window.clientPortalShowView) window.clientPortalShowView('requests');
       showRequestPane('matches');
       openMatchResultsModal(job, state.matches[job.id] || matchAgenciesForJob(job));
+      return;
+    }
+    if (action === 'Message Agency' && !job.agencyId) {
+      Swal.fire('No agency selected', 'Match and select an agency first.', 'info');
       return;
     }
     if ((action === 'Open Chat' || action === 'Message Agency') && job.agencyId) {
@@ -3967,6 +4274,8 @@
 
   let serviceAutocomplete = null;
   let postingJob = false;
+  let farmStepIndex = 0;
+  let farmDrafts = [];
 
   function groupedCatalog(groups) {
     return (groups || []).flatMap((group) => (group.options || []).map((name) => ({ name, group: group.label })));
@@ -4391,7 +4700,7 @@
       const previewHtml = `<ul class="confirm-preview">${previewSlots}</ul><p class="confirm-more">${escapeHtml(moreLine)}</p>`;
       const actions = chosen
         ? `<button type="button" class="crew-fit-primary" data-action="confirm-selected">Confirm</button>${canRate ? `<button type="button" class="crew-fit-ghost" data-action="rate-agency" data-agency-id="${escapeHtml(agency.id)}" data-agency-name="${escapeHtml(agency.name)}" data-job-id="${escapeHtml(job.id)}">Rate</button>` : ''}`
-        : `<button type="button" class="crew-fit-ghost" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}" data-job-id="${escapeHtml(job.id)}" ${blocked ? 'disabled' : ''}>${locked ? 'Closed' : 'Select'}</button><button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">View</button>`;
+        : `<button type="button" class="crew-fit-primary" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}" data-job-id="${escapeHtml(job.id)}" ${blocked ? 'disabled' : ''}>${locked ? 'Closed' : 'Select agency'}</button><button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">View</button>`;
       return `<article class="confirm-card ${statusClassName}${locked ? ' is-locked' : ''}">
         <div class="confirm-pills"><span class="confirm-status ${statusClassName}">${status}</span><span class="confirm-match">${score}% match</span></div>
         <h3>${escapeHtml(agency.name)}</h3>
@@ -4677,48 +4986,41 @@
     if (job?.id && (!state.matchMeta?.[job.id]?.topWorkers || !state.matches[job.id]?.length)) {
       matchAgenciesForJob(job);
     }
-    const list = rankedMatchesForJob(job).slice(0, 5);
-    const meta = (state.matchMeta && job?.id && state.matchMeta[job.id]) || {};
+    let list = rankedMatchesForJob(job).slice(0, 5);
+    if (!list.length && job?.id && getAgencyCatalog().length) {
+      const closest = closestCatalogAgencies(job, 5);
+      if (closest.length) {
+        state.matches[job.id] = closest;
+        state.matchMeta = state.matchMeta || {};
+        state.matchMeta[job.id] = {
+          ...(state.matchMeta[job.id] || {}),
+          softFallback: true,
+          totalRanked: closest.length,
+          qualifyingCount: 0,
+          postingWide: true,
+          topWorkers: state.matchMeta[job.id]?.topWorkers || [],
+        };
+        save(storageKeys().matches, state.matches);
+        list = rankedMatchesForJob(job).slice(0, 5);
+      }
+    }
     const visible = list;
     const otherAgencies = document.getElementById('matchOtherAgencies');
     if (otherAgencies) otherAgencies.hidden = true;
-    const weightsText = matchingConfig()?.weightsSummary?.(activeMatchWeights())
-      || 'Skills 30% · Location 20% · Worker capacity 15% · Daily rate 10% · Worker experience 10% · Agency ratings 15%';
-    const customizeNote = matchingConfig()?.ALLOW_CLIENT_CUSTOM_WEIGHTS
-      ? 'You can adjust matching weights in settings.'
-      : 'Matching weights use FarmEZ defaults (client customization off — for review).';
 
     if (subtitleEl) {
-      subtitleEl.textContent = `One Top 5 list for every farm on this posting. ${weightsText}. ${customizeNote}`;
-      subtitleEl.style.display = 'block';
+      subtitleEl.textContent = '';
+      subtitleEl.style.display = 'none';
     }
-    if (summaryEl && job) {
-      summaryEl.innerHTML = jobNeedLine(job);
-      summaryEl.style.display = 'block';
-    }
-
-    const topWorkers = meta.topWorkers || topWorkersForJob(job, MATCH_TOP_N);
-    const workerHits = topWorkers.filter((w) => w.fitsSkills).length;
-    let banner = '';
-    if (!list.length) {
-      banner = `<div class="no-match-panel">
-        <p><strong>No agency can cover every farm on this posting.</strong> Your posting is saved. Widen a farm location, the required skills, or the worker count, then review matches again.</p>
-      </div>`;
-    } else if (!meta.postingWide && (meta.softFallback || workerHits === 0)) {
-      banner = `<div class="no-match-panel">
-        <p><strong>${workerHits === 0
-          ? 'No workers currently satisfy the matching conditions.'
-          : 'No agency cleared the 50% match floor.'}</strong>
-          Showing the closest rule-based results as a fallback so you can still choose a crew or browse other agencies.</p>
-      </div>`;
+    if (summaryEl) {
+      summaryEl.innerHTML = '';
+      summaryEl.style.display = 'none';
     }
 
     if (!list.length) {
-      listEl.innerHTML = banner + topWorkersHtml(job, topWorkers);
+      listEl.innerHTML = '';
     } else {
-      listEl.innerHTML = banner
-        + topWorkersHtml(job, topWorkers)
-        + `<p style="font-size:13px;color:#0f4b2b;margin:14px 0 8px;"><strong>Top ${list.length} agencies closest to your requirements</strong></p>`
+      listEl.innerHTML = `<p style="font-size:13px;color:#0f4b2b;margin:14px 0 8px;"><strong>Top ${list.length} agencies closest to your requirements</strong></p>`
         + `<div class="crew-fit-grid">${visible.map((m, idx) => matchCardHtml(m, idx, job)).join('')}</div>`;
       if (!state.matchShowAll && list.length > visible.length) {
         listEl.innerHTML += `<button type="button" class="btn-outline-sm" id="matchSeeMoreBtn" style="align-self:center;">See more agencies (${list.length - visible.length})</button>`;
@@ -4768,7 +5070,7 @@
     const notes = site.notes || '';
     const lat = site.latitude != null && !Number.isNaN(Number(site.latitude)) ? site.latitude : '';
     const lng = site.longitude != null && !Number.isNaN(Number(site.longitude)) ? site.longitude : '';
-    return `<div class="farm-site-card" data-farm-site-id="${escapeHtml(id)}" data-active="0">
+    return `<div class="farm-site-card" data-farm-site-id="${escapeHtml(id)}" data-farm-index="${index}" data-active="0">
       <div class="farm-site-card-head">
         <strong>Farm ${index + 1}</strong>
         ${canRemove ? `<button type="button" class="farm-site-remove" data-remove-farm="${escapeHtml(id)}">Remove</button>` : ''}
@@ -4808,42 +5110,149 @@
     </div>`;
   }
 
-  function syncFarmSitesLegacyFields(sites) {
-    const list = Array.isArray(sites) ? sites : collectFarmSitesFromForm();
-    const total = list.reduce((sum, site) => sum + (Number(site.workersNeeded) || 0), 0);
+  function blankFarmDraft() {
+    return {
+      id: nextFarmSiteId(),
+      title: '',
+      workType: '',
+      skills: [],
+      farmCategory: 'Grain Crops',
+      hourlyRate: '',
+      experienceYears: '0',
+      workersNeeded: '',
+      street: '',
+      barangay: '',
+      city: '',
+      province: '',
+      biome: '',
+      landmark: '',
+      startDate: '',
+      endDate: '',
+      startTime: '',
+      endTime: '',
+      notes: '',
+    };
+  }
+
+  function readJobFormDraft() {
+    const current = farmDrafts[farmStepIndex] || blankFarmDraft();
+    const field = (id) => document.getElementById(id)?.value || '';
+    return {
+      id: current.id || nextFarmSiteId(),
+      title: field('jobTitle').trim(),
+      workType: field('clientWorkType'),
+      skills: [...(state.selectedSkills || [])],
+      farmCategory: field('farmCategory') || 'Grain Crops',
+      hourlyRate: field('hourlyRate').trim(),
+      experienceYears: field('experienceYears') || '0',
+      workersNeeded: field('workersNeeded').trim(),
+      street: field('farmStreet').trim(),
+      barangay: field('farmBarangay').trim(),
+      city: field('farmCity').trim(),
+      province: field('farmProvince').trim(),
+      biome: field('farmBiome'),
+      landmark: field('farmLandmark').trim(),
+      startDate: field('startDate'),
+      endDate: field('endDate'),
+      startTime: field('startTime'),
+      endTime: field('endTime'),
+      notes: field('notes').trim(),
+    };
+  }
+
+  function farmLocationLine(draft) {
+    return [draft.street, draft.barangay, draft.city, draft.province].map((part) => String(part || '').trim()).filter(Boolean).join(', ');
+  }
+
+  function writeJobFormDraft(draft) {
+    const data = draft || blankFarmDraft();
+    const set = (id, value) => {
+      const el = document.getElementById(id);
+      if (el) el.value = value == null ? '' : String(value);
+    };
+    set('jobTitle', data.title);
+    set('farmCategory', data.farmCategory || 'Grain Crops');
+    set('hourlyRate', data.hourlyRate);
+    set('experienceYears', data.experienceYears || '0');
+    set('workersNeeded', data.workersNeeded);
+    set('farmStreet', data.street);
+    set('farmBarangay', data.barangay);
+    set('farmCity', data.city);
+    set('farmProvince', data.province);
+    set('farmBiome', data.biome);
+    set('farmLandmark', data.landmark);
+    set('startDate', data.startDate);
+    set('endDate', data.endDate);
+    set('startTime', data.startTime);
+    set('endTime', data.endTime);
+    set('notes', data.notes);
+    fillWorkTypeSelect();
+    set('clientWorkType', data.workType);
+    state.selectedSkills = Array.isArray(data.skills) ? [...data.skills] : [];
+    const locEl = document.getElementById('workLocation');
+    if (locEl) locEl.value = farmLocationLine(data);
+    renderSkillTags();
+    const label = document.getElementById('jobPostingFarmLabel');
+    const count = Math.max(farmDrafts.length, 1);
+    const number = farmStepIndex + 1;
+    const heading = document.querySelector('#postJobModal h2');
+    if (heading) {
+      heading.innerHTML = number === 1
+        ? '<i class="fas fa-clipboard-list"></i> Job Posting'
+        : `<i class="fas fa-clipboard-list"></i> Job Posting ${number}`;
+    }
+    if (label) {
+      label.textContent = number === 1
+        ? 'Farm 1. Add another farm opens this same form again.'
+        : `You are on job posting ${number} of ${count}. Fill this out from the top. Previous farm takes you back.`;
+    }
+    const previous = document.getElementById('previousFarmBtn');
+    if (previous) previous.hidden = farmStepIndex <= 0;
+    const addBtn = document.getElementById('addFarmSiteBtn');
+    if (addBtn) addBtn.hidden = farmDrafts.length >= 3;
+  }
+
+  function saveCurrentFarmDraft() {
+    if (!farmDrafts.length) farmDrafts = [blankFarmDraft()];
+    farmDrafts[farmStepIndex] = readJobFormDraft();
+    const locEl = document.getElementById('workLocation');
+    if (locEl) locEl.value = farmLocationLine(farmDrafts[farmStepIndex]);
+  }
+
+  function draftToFarmSite(draft, index) {
+    const location = farmLocationLine(draft);
+    const extra = [
+      draft.biome ? `Biome: ${draft.biome}` : '',
+      draft.landmark || '',
+    ].filter(Boolean).join('. ');
+    const notes = [draft.notes, extra].filter(Boolean).join(' ');
+    return {
+      id: draft.id || nextFarmSiteId(),
+      name: draft.title || `Farm ${index + 1}`,
+      location,
+      workersNeeded: parseInt(draft.workersNeeded, 10) || 0,
+      skills: Array.isArray(draft.skills) ? draft.skills : [],
+      startDate: draft.startDate || '',
+      endDate: draft.endDate || '',
+      duration: '',
+      notes,
+      latitude: null,
+      longitude: null,
+    };
+  }
+
+  function syncFarmSitesLegacyFields() {
+    saveCurrentFarmDraft();
+    const list = farmDrafts.map(draftToFarmSite);
     const primary = list[0] || null;
-    const totalEl = document.getElementById('farmSitesTotalWorkers');
-    if (totalEl) totalEl.textContent = String(total);
-    const workersEl = document.getElementById('workersNeeded');
-    if (workersEl) workersEl.value = String(total);
     const locEl = document.getElementById('workLocation');
     if (locEl) locEl.value = primary?.location || '';
-    const latEl = document.getElementById('latitude');
-    const lngEl = document.getElementById('longitude');
-    if (latEl) latEl.value = primary?.latitude != null ? primary.latitude : '';
-    if (lngEl) lngEl.value = primary?.longitude != null ? primary.longitude : '';
-    return { list, total, primary };
+    return { list, total: list.reduce((sum, site) => sum + (Number(site.workersNeeded) || 0), 0), primary };
   }
 
   function collectFarmSitesFromForm() {
-    return [...document.querySelectorAll('#farmSitesList .farm-site-card')].map((card, index) => {
-      const latRaw = card.querySelector('.farm-site-lat')?.value;
-      const lngRaw = card.querySelector('.farm-site-lng')?.value;
-      const lat = latRaw !== '' && latRaw != null ? Number(latRaw) : null;
-      const lng = lngRaw !== '' && lngRaw != null ? Number(lngRaw) : null;
-      return {
-        id: card.getAttribute('data-farm-site-id') || nextFarmSiteId(),
-        name: card.querySelector('.farm-site-name')?.value?.trim() || `Farm ${index + 1}`,
-        location: card.querySelector('.farm-site-location')?.value?.trim() || '',
-        workersNeeded: parseInt(card.querySelector('.farm-site-workers')?.value, 10) || 0,
-        skills: String(card.querySelector('.farm-site-skills')?.value || '').split(/[,;/]/).map((item) => item.trim()).filter(Boolean),
-        startDate: card.querySelector('.farm-site-start')?.value || '',
-        duration: card.querySelector('.farm-site-duration')?.value?.trim() || '',
-        notes: card.querySelector('.farm-site-notes')?.value?.trim() || '',
-        latitude: lat != null && !Number.isNaN(lat) ? lat : null,
-        longitude: lng != null && !Number.isNaN(lng) ? lng : null,
-      };
-    });
+    saveCurrentFarmDraft();
+    return farmDrafts.map(draftToFarmSite);
   }
 
   function setActiveFarmSite(siteId) {
@@ -4873,59 +5282,107 @@
     syncFarmSitesLegacyFields();
   }
 
-  function renderFarmSites(sites) {
-    const mount = document.getElementById('farmSitesList');
-    if (!mount) return;
-    const list = Array.isArray(sites) && sites.length
-      ? sites
-      : [{ id: nextFarmSiteId(), name: 'Farm 1', location: '', workersNeeded: 0 }];
-    mount.innerHTML = list.map((site, index) => farmSiteCardHtml(site, index, list.length > 1)).join('');
-    const addBtn = document.getElementById('addFarmSiteBtn');
-    if (addBtn) addBtn.hidden = list.length >= 3;
-    mount.querySelectorAll('.farm-site-card').forEach((card, index) => {
-      if (index === 0) {
-        card.classList.add('is-active');
-        card.setAttribute('data-active', '1');
-      }
-      card.addEventListener('click', (e) => {
-        if (e.target.closest('.farm-site-remove')) return;
-        setActiveFarmSite(card.getAttribute('data-farm-site-id'));
-      });
-    });
-    syncFarmSitesLegacyFields(list);
+  function renderFarmSites() {
+    if (document.getElementById('jobTitle')) saveCurrentFarmDraft();
+    if (!farmDrafts.length) {
+      farmDrafts = [blankFarmDraft()];
+      farmStepIndex = 0;
+    }
+    farmStepIndex = Math.max(0, Math.min(farmStepIndex, farmDrafts.length - 1));
+    writeJobFormDraft(farmDrafts[farmStepIndex]);
+  }
+
+  function scrollJobPostingToTop() {
+    const sheet = document.querySelector('#postJobModal .modal-content');
+    if (sheet) sheet.scrollTop = 0;
+    const title = document.getElementById('jobTitle');
+    if (title) title.focus({ preventScroll: true });
+  }
+
+  function showFarmStep(index) {
+    saveCurrentFarmDraft();
+    if (!farmDrafts.length) farmDrafts = [blankFarmDraft()];
+    farmStepIndex = Math.max(0, Math.min(index, farmDrafts.length - 1));
+    writeJobFormDraft(farmDrafts[farmStepIndex]);
+    const modal = document.getElementById('postJobModal');
+    if (modal) modal.style.display = 'flex';
+    requestAnimationFrame(scrollJobPostingToTop);
+  }
+
+  function summaryRow(label, value) {
+    const text = value == null || value === '' ? '—' : String(value);
+    return `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(text)}</dd>`;
+  }
+
+  function openRequestSummary() {
+    const jobs = dedupeJobs(state.jobs || []);
+    const posted = jobs.length
+      ? jobs.map((job) => `
+        <article class="request-summary-farm">
+          <h3>${escapeHtml(job.title || 'Job posting')}</h3>
+          <dl>
+            ${summaryRow('Status', job.status)}
+            ${summaryRow('Type of work', job.workType)}
+            ${summaryRow('Location', job.location)}
+            ${summaryRow('Workers', job.workersNeeded)}
+            ${summaryRow('Farms', (job.farmSites || job.farms || []).map((site) => site.name).filter(Boolean).join(', '))}
+            ${summaryRow('Posted', formatTime(job.datePosted) || formatDate(job.datePosted))}
+          </dl>
+        </article>`).join('')
+      : '<p class="empty-note">No job postings yet. Confirm the form to post the first one.</p>';
+    const draftFarms = collectFarmSitesFromForm();
+    const draftTitle = document.getElementById('jobTitle')?.value?.trim();
+    const draft = draftTitle ? `
+      <article class="request-summary-farm">
+        <h3>This form</h3>
+        <dl>
+          ${summaryRow('Job title', draftTitle)}
+          ${summaryRow('Type of work', document.getElementById('clientWorkType')?.value)}
+          ${summaryRow('Skills', (state.selectedSkills || []).join(', '))}
+          ${summaryRow('Farms', draftFarms.map((site) => site.name).filter(Boolean).join(', '))}
+          ${summaryRow('Workers', draftFarms.reduce((sum, site) => sum + (Number(site.workersNeeded) || 0), 0))}
+        </dl>
+      </article>` : '';
+    const body = document.getElementById('viewRequestBody');
+    if (body) body.innerHTML = `${draft}${posted}`;
+    const modal = document.getElementById('viewRequestModal');
+    if (modal) {
+      if (modal.parentElement !== document.body) document.body.appendChild(modal);
+      modal.style.display = 'flex';
+      modal.setAttribute('aria-hidden', 'false');
+    }
+  }
+
+  function closeRequestSummary() {
+    const modal = document.getElementById('viewRequestModal');
+    if (!modal) return;
+    modal.style.display = 'none';
+    modal.setAttribute('aria-hidden', 'true');
   }
 
   function addFarmSiteRow() {
-    const current = collectFarmSitesFromForm();
-    if (current.length >= 3) {
+    saveCurrentFarmDraft();
+    if (farmDrafts.length >= 3) {
       Swal.fire('Three farms', 'A job posting can include up to 3 farms.', 'info');
       return;
     }
-    current.push({ id: nextFarmSiteId(), name: `Farm ${current.length + 1}`, location: '', workersNeeded: 1 });
-    renderFarmSites(current);
-    const cards = document.querySelectorAll('#farmSitesList .farm-site-card');
-    const last = cards[cards.length - 1];
-    if (last) setActiveFarmSite(last.getAttribute('data-farm-site-id'));
+    farmDrafts.push(blankFarmDraft());
+    farmStepIndex = farmDrafts.length - 1;
+    writeJobFormDraft(farmDrafts[farmStepIndex]);
+    const modal = document.getElementById('postJobModal');
+    if (modal) modal.style.display = 'flex';
+    requestAnimationFrame(scrollJobPostingToTop);
   }
 
-  function removeFarmSiteRow(siteId) {
-    let current = collectFarmSitesFromForm().filter((site) => site.id !== siteId);
-    if (!current.length) {
-      current = [{ id: nextFarmSiteId(), name: 'Farm 1', location: '', workersNeeded: 0 }];
-    }
-    renderFarmSites(current);
+  function removeFarmSiteRow() {
+    return null;
   }
 
   function handleJobFormSubmit(e) {
     e.preventDefault();
     if (postingJob) return;
-    const title = document.getElementById('jobTitle')?.value?.trim();
-    if (!title) return Swal.fire('Required', 'Job title is required.', 'warning');
     addOtherWorkType();
-    const workType = document.getElementById('clientWorkType')?.value || '';
-    if (!workType) return Swal.fire('Required', 'Choose the type of work you need.', 'warning');
-    if (!state.selectedSkills.length) return Swal.fire('Required', 'Choose the skills this job needs.', 'warning');
-
+    saveCurrentFarmDraft();
     const clientId = getClientId();
     if (!clientId) {
       return Swal.fire(
@@ -4934,74 +5391,67 @@
         'error'
       );
     }
-
-    const farmSites = collectFarmSitesFromForm();
-    if (!farmSites.length) {
-      return Swal.fire('Farms required', 'Add at least one farm or work location.', 'warning');
-    }
-    if (farmSites.length > 3) {
+    if (!farmDrafts.length) farmDrafts = [blankFarmDraft()];
+    if (farmDrafts.length > 3) {
       return Swal.fire('Three farms', 'A job posting can include up to 3 farms.', 'warning');
     }
-    for (let i = 0; i < farmSites.length; i += 1) {
-      const site = farmSites[i];
-      if (!site.name) {
-        return Swal.fire('Farm name', `Enter a name for farm ${i + 1}.`, 'warning');
+    for (let i = 0; i < farmDrafts.length; i += 1) {
+      const draft = farmDrafts[i];
+      const which = `Farm ${i + 1}`;
+      if (!draft.title) return Swal.fire('Required', `Enter a job title for ${which}.`, 'warning');
+      if (!draft.workType) return Swal.fire('Required', `Choose the type of work for ${which}.`, 'warning');
+      if (!draft.skills.length) return Swal.fire('Required', `Choose the skills for ${which}.`, 'warning');
+      if (!draft.street || !draft.city || !draft.biome) {
+        return Swal.fire('Farm location', `Enter the street, city, and biome for ${which}.`, 'warning');
       }
-      if (!site.location && (site.latitude == null || site.longitude == null)) {
-        return Swal.fire('Farm location', `Enter a location for “${site.name}”.`, 'warning');
+      const farmWorkers = parseInt(draft.workersNeeded, 10);
+      if (!Number.isFinite(farmWorkers) || farmWorkers < 1) {
+        return Swal.fire('Workers', `Enter how many workers ${which} needs.`, 'warning');
       }
-      if (!Number.isFinite(site.workersNeeded) || site.workersNeeded < 1) {
-        return Swal.fire('Workers per farm', `Enter how many workers “${site.name}” needs (at least 1).`, 'warning');
+      if (!draft.startDate || !draft.endDate) {
+        return Swal.fire('Required', `Choose a start date and an end date for ${which}.`, 'warning');
+      }
+      if (new Date(draft.endDate) < new Date(draft.startDate)) {
+        return Swal.fire('Invalid dates', `The end date for ${which} must be on or after the start date.`, 'warning');
+      }
+      if (!draft.startTime || !draft.endTime) {
+        return Swal.fire('Required', `Choose a clock-in and clock-out for ${which}.`, 'warning');
+      }
+      if (draft.startDate === draft.endDate && draft.endTime <= draft.startTime) {
+        return Swal.fire('Invalid time', `On the same day, clock-out for ${which} must be after clock-in.`, 'warning');
+      }
+      const draftRate = Number(String(draft.hourlyRate || '').replace(/,/g, ''));
+      if (!Number.isFinite(draftRate) || draftRate < 450) {
+        return Swal.fire('Daily rate', `The daily rate for ${which} has to be at least ₱450.`, 'warning');
+      }
+      const draftYears = parseInt(draft.experienceYears, 10);
+      if (!Number.isFinite(draftYears) || draftYears < 0) {
+        return Swal.fire('Years of experience', `Enter the years of experience for ${which}. Use 0 if any experience is fine.`, 'warning');
       }
     }
-    // REVIEW DEFAULT: per_farm_quota — total crew is the sum of each farm's worker count.
+
+    const primaryDraft = farmDrafts[0];
+    const title = primaryDraft.title;
+    const workType = primaryDraft.workType;
+    const farmSites = farmDrafts.map(draftToFarmSite);
     const workerDistributionMode = document.getElementById('workerDistributionMode')?.value || 'per_farm_quota';
     const workersNeeded = farmSites.reduce((sum, site) => sum + (Number(site.workersNeeded) || 0), 0);
-    const primary = farmSites[0];
-    let location = primary.location
-      || (primary.latitude != null && primary.longitude != null ? '' : 'Negros Occidental');
-    const lat = primary.latitude;
-    const lng = primary.longitude;
-
-    const startDate = document.getElementById('startDate')?.value || '';
-    const endDate = document.getElementById('endDate')?.value || '';
-    if (!startDate || !endDate) {
-      return Swal.fire('Required', 'Please choose both a preferred start date and preferred end date.', 'warning');
-    }
-    if (new Date(endDate) < new Date(startDate)) {
-      return Swal.fire('Invalid dates', 'Preferred end date must be on or after the start date.', 'warning');
-    }
-    const startTime = document.getElementById('startTime')?.value || '';
-    const endTime = document.getElementById('endTime')?.value || '';
-    if (!startTime || !endTime) {
-      return Swal.fire('Required', 'Please choose a start time and an end time.', 'warning');
-    }
-    if (startDate === endDate && endTime <= startTime) {
-      return Swal.fire('Invalid time', 'On the same day, the end time must be after the start time.', 'warning');
-    }
+    let location = farmLocationLine(primaryDraft);
+    const lat = null;
+    const lng = null;
+    const startDate = primaryDraft.startDate;
+    const endDate = primaryDraft.endDate;
+    const startTime = primaryDraft.startTime;
+    const endTime = primaryDraft.endTime;
     const durationWeeks = deriveDurationWeeks(startDate, endDate);
-
-    const rateText = String(document.getElementById('hourlyRate')?.value || '').replace(/,/g, '').trim();
-    const rateRaw = /^\d+(\.\d+)?$/.test(rateText) ? Number(rateText) : NaN;
-    if (!Number.isFinite(rateRaw) || rateRaw < 450) {
-      return Swal.fire('Daily rate', 'The daily rate has to be at least ₱450. There is no maximum.', 'warning');
-    }
-    if (!Number.isFinite(workersNeeded) || workersNeeded < 1) {
-      return Swal.fire('Workers', 'Enter how many workers each farm needs. Total must be at least 1.', 'warning');
-    }
-    const experienceYears = parseInt(document.getElementById('experienceYears')?.value, 10);
-    if (!Number.isFinite(experienceYears) || experienceYears < 0) {
-      return Swal.fire('Years of experience', 'Enter the years of experience. Use 0 if any experience is fine.', 'warning');
-    }
-    const postingNotes = document.getElementById('notes')?.value?.trim() || '';
-    farmSites.forEach((site) => {
-      if (!site.skills.length) site.skills = [...state.selectedSkills];
-      site.role = site.skills.join(', ');
-      if (!site.startDate) site.startDate = startDate;
-      if (!site.endDate) site.endDate = endDate;
-      if (!site.duration) site.duration = `${durationWeeks} week${durationWeeks === 1 ? '' : 's'}`;
-      site.durationWeeks = site.durationWeeks || durationWeeks;
-      if (!site.notes) site.notes = postingNotes;
+    const rateRaw = Number(String(primaryDraft.hourlyRate || '').replace(/,/g, ''));
+    const experienceYears = parseInt(primaryDraft.experienceYears, 10);
+    farmSites.forEach((site, index) => {
+      const draft = farmDrafts[index];
+      site.role = (site.skills || []).join(', ');
+      const weeks = deriveDurationWeeks(draft.startDate, draft.endDate);
+      site.duration = `${weeks} week${weeks === 1 ? '' : 's'}`;
+      site.durationWeeks = weeks;
     });
 
     const payload = {
@@ -5009,8 +5459,8 @@
       clientId,
       title,
       workType,
-      skills: [...state.selectedSkills],
-      farmCategory: document.getElementById('farmCategory')?.value || 'General Agriculture',
+      skills: [...primaryDraft.skills],
+      farmCategory: primaryDraft.farmCategory || 'General Agriculture',
       workersNeeded,
       experienceYears,
       location,
@@ -5023,7 +5473,7 @@
       endTime,
       durationWeeks,
       hourlyRate: rateRaw,
-      notes: document.getElementById('notes')?.value?.trim() || '',
+      notes: primaryDraft.notes || '',
       latitude: lat != null && !Number.isNaN(lat) ? lat : null,
       longitude: lng != null && !Number.isNaN(lng) ? lng : null,
     };
@@ -5052,11 +5502,14 @@
       }
 
       document.getElementById('postJobModal').style.display = 'none';
+      closeRequestSummary();
+      farmStepIndex = 0;
+      farmDrafts = [];
       document.getElementById('jobRequestForm')?.reset();
       state.selectedSkills = [];
       const otherWork = document.getElementById('workTypeOther');
       if (otherWork) otherWork.value = '';
-      renderFarmSites([{ id: nextFarmSiteId(), name: 'Farm 1', location: '', workersNeeded: 0 }]);
+      renderFarmSites();
       renderSkillTags();
 
       if (window.clientPortalShowView) {
@@ -5850,14 +6303,34 @@
       addOtherWorkType();
     });
     document.getElementById('addFarmSiteBtn')?.addEventListener('click', addFarmSiteRow);
-    document.getElementById('farmSitesList')?.addEventListener('click', (e) => {
+    document.getElementById('previousFarmBtn')?.addEventListener('click', () => showFarmStep(farmStepIndex - 1));
+    document.getElementById('viewRequestBtn')?.addEventListener('click', openRequestSummary);
+    document.getElementById('viewFarmRequestBtn')?.addEventListener('click', openRequestSummary);
+    document.getElementById('closeViewRequestBtn')?.addEventListener('click', closeRequestSummary);
+    document.getElementById('viewRequestModal')?.addEventListener('click', (e) => {
+      if (e.target.id === 'viewRequestModal') closeRequestSummary();
+    });
+    document.getElementById('farmStepModal')?.addEventListener('click', (e) => {
       const removeBtn = e.target.closest('[data-remove-farm]');
       if (removeBtn) {
         e.preventDefault();
         removeFarmSiteRow(removeBtn.getAttribute('data-remove-farm'));
+        return;
+      }
+      if (e.target.id === 'farmStepModal') showFarmStep(farmStepIndex - 1);
+    });
+    document.getElementById('jobRequestForm')?.addEventListener('click', (e) => {
+      const removeBtn = e.target.closest('[data-remove-farm]');
+      if (!removeBtn) return;
+      e.preventDefault();
+      removeFarmSiteRow(removeBtn.getAttribute('data-remove-farm'));
+    });
+    document.getElementById('jobRequestForm')?.addEventListener('input', (e) => {
+      if (e.target.matches('.farm-site-name, .farm-site-location, .farm-site-workers')) {
+        syncFarmSitesLegacyFields();
       }
     });
-    document.getElementById('farmSitesList')?.addEventListener('input', (e) => {
+    document.getElementById('farmStepModal')?.addEventListener('input', (e) => {
       if (e.target.matches('.farm-site-name, .farm-site-location, .farm-site-workers')) {
         syncFarmSitesLegacyFields();
       }
@@ -6005,6 +6478,7 @@
         from: document.getElementById('jobFilterFrom')?.value || '',
         to: document.getElementById('jobFilterTo')?.value || '',
       };
+      state.jobPostingPage = 1;
       renderRequestsView();
     };
     ['jobFilterSearch', 'jobFilterFrom', 'jobFilterTo'].forEach((id) => {
@@ -6022,7 +6496,20 @@
       event.preventDefault();
       event.stopPropagation();
       state.postingStatusTab = btn.dataset.postingTab || 'all';
+      state.jobPostingPage = 1;
       applyRequestPane();
+      renderRequestsView();
+    });
+    document.getElementById('requestPostingsPane')?.addEventListener('click', (event) => {
+      const pageBtn = event.target.closest('[data-job-page]');
+      if (!pageBtn || pageBtn.disabled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const raw = pageBtn.dataset.jobPage;
+      const current = Number(state.jobPostingPage) || 1;
+      if (raw === 'prev') state.jobPostingPage = Math.max(1, current - 1);
+      else if (raw === 'next') state.jobPostingPage = current + 1;
+      else state.jobPostingPage = Number(raw) || 1;
       renderRequestsView();
     });
     document.getElementById('requestsCostCompareBtn')?.addEventListener('click', () => {
@@ -6075,8 +6562,14 @@
         return;
       }
       if (action === 'open-job' && jobId) {
-        if (e.target.closest('button, a, input, select, textarea')) return;
+        const clickedControl = e.target.closest('button, a, input, select, textarea');
+        if (clickedControl && clickedControl !== btn) return;
         openJobDetail(jobId);
+      }
+      if (action === 'job-menu' && jobId) {
+        const menuJob = state.jobs.find((j) => j.id === jobId);
+        if (menuJob) handleJobAction(menuJob, btn.dataset.act || '');
+        return;
       }
       if (action === 'open-agreement') openAgreementRecord(jobId, agencyId);
       if (action === 'view-profile') showAgencyProfile(agencyId);

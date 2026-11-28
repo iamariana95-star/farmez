@@ -355,7 +355,20 @@
     return cache;
   }
 
+  function flowNotifyKey(flows) {
+    return (flows || []).map((flow) => [
+      flow && flow.id,
+      flow && flow.flowStatus,
+      flow && flow.clientId,
+      flow && flow.agencyId,
+      flow && flow.updatedAt,
+      flow && flow.clientMessage,
+      (flow && flow.messages || []).length,
+    ].join('\u001f')).sort().join('\u001e');
+  }
+
   function applyRemoteRows(rows) {
+    const before = flowNotifyKey(cache);
     const map = new Map((rows || []).filter((row) => row && row.id).map((row) => [row.id, row]));
     const previous = new Map(cache.filter((flow) => flow && flow.id).map((flow) => [flow.id, flow]));
     map.forEach((remote, id) => {
@@ -366,6 +379,7 @@
     });
     cache = normalizeCached([...map.values()]);
     cancelRaeHarvestDeployment();
+    if (flowNotifyKey(cache) === before) return;
     global.dispatchEvent(new CustomEvent('farmez:job-flows'));
   }
 
@@ -944,7 +958,6 @@
       const current = String(flow.clientId || '');
       if (!id || sameId(current, id) || /^\d+$/.test(current)) return;
       flow.clientId = id;
-      upsertFlow(flow);
     });
     return flows;
   }
@@ -962,7 +975,6 @@
     }).map((f) => {
       if (sid && (f.agencyId == null || f.agencyId === '' || !sameId(f.agencyId, sid)) && nameLower && String(f.agencyName || '').trim().toLowerCase() === nameLower) {
         f.agencyId = sid;
-        upsertFlow(f);
       }
       return f;
     }));
@@ -979,7 +991,6 @@
     }).map((f) => {
       if (clientId && (f.clientId == null || f.clientId === '')) {
         f.clientId = String(clientId);
-        upsertFlow(f);
       }
       return f;
     });

@@ -1,0 +1,419 @@
+/* Job Postings board only. The sidebar and the rest of the dashboard keep their existing styles. */
+
+#requestsView .jp-page-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+    margin-bottom: 18px;
+}
+
+#requestsView .welcome-area h1 {
+    font-size: 28px;
+    font-weight: 700;
+    color: #1c2b24;
+    letter-spacing: -0.02em;
+    margin-bottom: 8px;
+}
+
+#requestsView .welcome-area p {
+    max-width: 760px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: #6d7a72;
+}
+
+#requestsView .post-job-btn {
+    background: #1f7b3e;
+    border-radius: 999px;
+    padding: 10px 18px;
+    font-size: 14px;
+    font-weight: 700;
+    box-shadow: none;
+}
+
+#requestsView .post-job-btn:hover {
+    background: #186b34;
+    transform: none;
+}
+
+#requestsView .posting-toolbar {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+#requestsView .posting-status-tabs {
+    margin: 0;
+    gap: 8px;
+}
+
+#requestsView .posting-status-tabs button {
+    background: #fff;
+    border: 1px solid #e3e8e4;
+    color: #24312b;
+    border-radius: 999px;
+    padding: 8px 16px;
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+#requestsView .posting-status-tabs button.active {
+    background: #1B4332;
+    border-color: #1B4332;
+    color: #fff;
+}
+
+#requestsView #jobPostingFilters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 0;
+}
+
+#requestsView #jobPostingFilters .jp-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 280px;
+    min-width: 220px;
+    height: 40px;
+    padding: 0 14px;
+    background: #fff;
+    border: 1px solid #e3e8e4;
+    border-radius: 999px;
+    color: #8b9690;
+}
+
+#requestsView #jobPostingFilters .jp-search input {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+    font-size: 13.5px;
+    color: #1c2b24;
+    outline: none;
+}
+
+#requestsView #jobPostingFilters input[type="date"] {
+    flex: 0 0 158px;
+    width: 158px;
+    height: 40px;
+    border: 1px solid #e3e8e4;
+    border-radius: 999px;
+    background: #fff;
+    padding: 0 12px;
+    font-size: 13px;
+    color: #1c2b24;
+}
+
+#requestsView .job-board-card {
+    padding: 0;
+    border: 1px solid #e6ece8;
+    border-radius: 18px;
+    background: #fff;
+    box-shadow: 0 1px 2px rgba(16, 40, 28, 0.04);
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.jp-table {
+    width: 100%;
+    min-width: 980px;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 13.5px;
+}
+
+.jp-table thead th {
+    padding: 16px 14px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #8b9690;
+    text-align: left;
+    background: #fff;
+    border-bottom: 1px solid #e8eeea;
+    white-space: nowrap;
+}
+
+.jp-table td {
+    padding: 16px 14px;
+    border-bottom: 1px solid #eef2ef;
+    vertical-align: middle;
+    background: #fff;
+    color: #1c2b24;
+}
+
+.jp-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+.jp-table tbody tr:hover td {
+    background: #f7faf8;
+}
+
+.jp-table th:first-child,
+.jp-table td.jp-title {
+    width: 26%;
+    min-width: 220px;
+}
+
+.jp-title strong {
+    display: block;
+    font-size: 14.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    color: #1c2b24;
+    white-space: normal;
+}
+
+.jp-service,
+.jp-note {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    color: #6d7a72;
+}
+
+.jp-note {
+    display: block;
+    color: #8a6a1f;
+}
+
+.jp-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--jp, #1f7b3e);
+    flex: 0 0 auto;
+}
+
+.jp-loc-main {
+    font-weight: 600;
+    color: #1c2b24;
+    line-height: 1.35;
+}
+
+.jp-loc-sub,
+.jp-duration,
+.jp-agency-sub {
+    display: block;
+    margin-top: 3px;
+    font-size: 12.5px;
+    line-height: 1.35;
+    color: #8b9690;
+}
+
+.jp-worker-label {
+    display: block;
+    font-weight: 700;
+    color: var(--jp, #1f7b3e);
+    white-space: nowrap;
+}
+
+.jp-bar {
+    display: block;
+    width: 100%;
+    max-width: 112px;
+    height: 4px;
+    margin-top: 7px;
+    border-radius: 999px;
+    background: #e6eee8;
+    overflow: hidden;
+}
+
+.jp-bar > span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--jp, #1f7b3e);
+}
+
+.jp-agency-title {
+    font-weight: 700;
+    line-height: 1.35;
+    color: #1c2b24;
+}
+
+.jp-row.stage-sent .jp-agency-title {
+    color: #c47b12;
+}
+
+.jp-dates {
+    font-weight: 600;
+    line-height: 1.35;
+    color: #1c2b24;
+}
+
+.jp-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 180px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: var(--jp-soft, #e5f6eb);
+    color: var(--jp-ink, #157a3a);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+.jp-badge i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: 0 0 auto;
+}
+
+.jp-row.stage-active {
+    --jp: #1f7b3e;
+    --jp-soft: #e5f6eb;
+    --jp-ink: #157a3a;
+}
+
+.jp-row.stage-sent {
+    --jp: #e09a14;
+    --jp-soft: #fff4d6;
+    --jp-ink: #9a6708;
+}
+
+.jp-row.stage-approved {
+    --jp: #2f6fed;
+    --jp-soft: #e7f0ff;
+    --jp-ink: #1d4f9c;
+}
+
+.jp-row.stage-completed {
+    --jp: #8b9690;
+    --jp-soft: #eef1f0;
+    --jp-ink: #5c6762;
+}
+
+.jp-row.stage-declined {
+    --jp: #c44747;
+    --jp-soft: #fdecec;
+    --jp-ink: #9d2f2f;
+}
+
+.jp-row.stage-posted {
+    --jp: #5b8f72;
+    --jp-soft: #e8f3ec;
+    --jp-ink: #2f6a48;
+}
+
+.jp-row td {
+    border-bottom-color: transparent;
+    padding-bottom: 8px;
+}
+
+.jp-actions-row td {
+    padding: 0 14px 16px;
+    border-bottom: 1px solid #eef2ef;
+    background: #fff;
+}
+
+.jp-action-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.jp-action-bar .btn-outline-sm,
+.jp-action-bar .btn-primary-sm {
+    width: auto;
+}
+
+.jp-action-pair {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.jp-action-bar .request-status-msg,
+.jp-action-bar .wait-contract {
+    flex: 1 0 100%;
+    margin: 0;
+}
+
+.jp-empty {
+    padding: 28px 16px !important;
+    text-align: center;
+    color: #6d7a72;
+}
+
+.jp-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 18px 16px;
+    border-top: 1px solid #eef2ef;
+    color: #6d7a72;
+    font-size: 13px;
+}
+
+.jp-pages {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.jp-pages button,
+.jp-pages .jp-ellipsis {
+    min-width: 32px;
+    height: 32px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: #3d4f46;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: inherit;
+}
+
+.jp-pages button {
+    cursor: pointer;
+    padding: 0 8px;
+}
+
+.jp-pages button.is-current {
+    background: #1f7b3e;
+    color: #fff;
+}
+
+.jp-pages button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.jp-pages .jp-ellipsis {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+@media (max-width: 900px) {
+    .dashboard-content {
+        padding: 20px 16px 32px;
+    }
+
+    #requestsView .welcome-area h1 {
+        font-size: 24px;
+    }
+}
