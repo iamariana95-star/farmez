@@ -176,6 +176,29 @@
     return skillGroupsForWorkType(workType).flatMap((group) => group.options || []);
   }
 
+  /** Typing a work group (harvest, animal husbandry, …) lists that group's skills. */
+  const GROUP_QUERY_ALIASES = [
+    { group: 'Harvest', phrases: ['harvest', 'harvest operations', 'harvesting'] },
+    { group: 'Animal husbandry', phrases: ['animal', 'animal husbandry', 'animal care', 'husbandry', 'livestock'] },
+    { group: 'Crop and soil', phrases: ['crop', 'crop and soil', 'soil', 'crop and soil management'] },
+    { group: 'Pest and disease', phrases: ['pest', 'pest and disease', 'disease', 'spraying'] },
+    { group: 'Post-harvest and logistics', phrases: ['post-harvest', 'post harvest', 'logistics', 'post-harvest and logistics'] },
+  ];
+
+  function groupsMatchingQuery(query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (q.length < 3) return [];
+    const hits = [];
+    GROUP_QUERY_ALIASES.forEach((entry) => {
+      const matched = entry.phrases.some((phrase) => {
+        if (phrase.startsWith(q) || q.startsWith(phrase)) return true;
+        return q.length >= 4 && phrase.includes(q);
+      });
+      if (matched && !hits.includes(entry.group)) hits.push(entry.group);
+    });
+    return hits;
+  }
+
   function workTypeOptionsHtml(selected) {
     const chosen = new Set(selected || []);
     const groups = WORK_TYPE_GROUPS.map((group) => {
@@ -426,6 +449,7 @@
     workTypeOptionsHtml,
     skillGroupsForWorkType,
     skillsForWorkType,
+    groupsMatchingQuery,
     SERVICE_TAGS: AGENCY_JOB_TYPES,
     profileLaborSkills,
     renderJobTypeCheckboxes,

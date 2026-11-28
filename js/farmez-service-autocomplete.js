@@ -36,6 +36,7 @@
       : []);
     let highlightIdx = -1;
     let suggestions = [];
+    let preferredGroup = String(opts.preferredGroup || '');
 
     const workIcons = {
       'Field Burning (Pre-Harvest)': 'fa-fire',
@@ -190,10 +191,23 @@
     function refreshSuggestions() {
       const q = String(inputEl.value || '').trim().toLowerCase();
       if (fixedCatalog) {
-        showSuggestions(fixedCatalog.filter((item) => {
-          if (selected.some((skill) => skill.toLowerCase() === item.name.toLowerCase())) return false;
-          return !q || item.name.toLowerCase().includes(q);
-        }));
+        const Labor = global.FarmEZLaborTypes;
+        const groups = q && Labor?.groupsMatchingQuery ? Labor.groupsMatchingQuery(q) : [];
+        let pool = fixedCatalog;
+        if (groups.length) {
+          pool = fixedCatalog.filter((item) => groups.includes(item.group));
+        } else if (!q && preferredGroup) {
+          const narrowed = fixedCatalog.filter((item) => item.group === preferredGroup);
+          if (narrowed.length) pool = narrowed;
+        } else if (q) {
+          pool = fixedCatalog.filter((item) => (
+            item.name.toLowerCase().includes(q)
+            || String(item.group || '').toLowerCase().includes(q)
+          ));
+        }
+        showSuggestions(pool.filter((item) => (
+          !selected.some((skill) => skill.toLowerCase() === item.name.toLowerCase())
+        )));
         return;
       }
       if (!q) {
@@ -321,6 +335,12 @@
           : (!!next ? false : allowCustom);
         hideSuggestions();
         renderChips();
+      },
+      setPreferredGroup: (group) => {
+        preferredGroup = String(group || '');
+      },
+      setPlaceholder: (text) => {
+        inputEl.placeholder = text || 'Select skills';
       },
       clear: () => {
         selected = [];

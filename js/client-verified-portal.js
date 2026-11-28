@@ -3972,13 +3972,13 @@
     return (groups || []).flatMap((group) => (group.options || []).map((name) => ({ name, group: group.label })));
   }
 
-  function skillCatalog(workType) {
-    const Labor = window.FarmEZLaborTypes;
+  function skillCatalog() {
+    return groupedCatalog(window.FarmEZLaborTypes?.SKILL_GROUPS);
+  }
+
+  function preferredSkillGroup(workType) {
     const type = workType != null ? workType : (document.getElementById('clientWorkType')?.value || '');
-    if (type && Labor?.skillGroupsForWorkType) {
-      return groupedCatalog(Labor.skillGroupsForWorkType(type));
-    }
-    return groupedCatalog(Labor?.SKILL_GROUPS);
+    return window.FarmEZLaborTypes?.WORK_TYPE_SKILL_GROUP?.[type] || '';
   }
 
   function fillWorkTypeSelect() {
@@ -3991,22 +3991,20 @@
     sel.dataset.ready = '1';
   }
 
-  function applySkillsForWorkType(workType, { prefill } = {}) {
-    const catalog = skillCatalog(workType);
+  function applySkillsForWorkType(workType) {
+    const catalog = skillCatalog();
+    const group = preferredSkillGroup(workType);
     const hint = document.getElementById('skillsFilterHint');
     if (hint) {
       hint.textContent = workType
-        ? `Suggested skills for “${workType}”. You can still add other skills below.`
-        : 'Choose a type of work above to filter suggested skills. You can still add other skills below.';
+        ? `${workType} skills are in the list. Choose only the ones this job needs. You can still type another group, such as animal husbandry.`
+        : 'Choose a type of work, or type a group such as harvest or animal husbandry, then pick the skills you need.';
     }
-    if (prefill && workType && window.FarmEZLaborTypes?.skillsForWorkType) {
-      const suggested = window.FarmEZLaborTypes.skillsForWorkType(workType) || [];
-      // Prefill common skills for the type; keep any custom skills the client already added.
-      const custom = (state.selectedSkills || []).filter((skill) => !suggested.includes(skill));
-      state.selectedSkills = [...suggested.slice(0, 6), ...custom];
-    }
+    const placeholder = group ? `Select ${group.toLowerCase()} skills` : 'Select skills';
     if (serviceAutocomplete?.setCatalog) {
       serviceAutocomplete.setCatalog(catalog, { allowCustom: false });
+      serviceAutocomplete.setPreferredGroup?.(group);
+      serviceAutocomplete.setPlaceholder?.(placeholder);
       serviceAutocomplete.setSelected(state.selectedSkills);
       return;
     }
@@ -4018,18 +4016,23 @@
     const el = document.getElementById('workTypePicker');
     if (!el || !window.FarmEZServiceAutocomplete?.mount) return;
     const catalog = skillCatalog();
+    const group = preferredSkillGroup();
+    const placeholder = group ? `Select ${group.toLowerCase()} skills` : 'Select skills';
     if (serviceAutocomplete) {
       if (serviceAutocomplete.setCatalog) serviceAutocomplete.setCatalog(catalog, { allowCustom: false });
+      serviceAutocomplete.setPreferredGroup?.(group);
+      serviceAutocomplete.setPlaceholder?.(placeholder);
       serviceAutocomplete.setSelected(state.selectedSkills);
       return;
     }
     serviceAutocomplete = window.FarmEZServiceAutocomplete.mount(el, {
       initial: state.selectedSkills,
       catalog,
+      preferredGroup: group,
       openOnFocus: true,
       allowCustom: false,
       label: 'Skills',
-      placeholder: 'Select skills',
+      placeholder,
       onChange: (list) => {
         state.selectedSkills = list;
       },
@@ -5842,7 +5845,7 @@
       renderSkillTags();
     });
     document.getElementById('clientWorkType')?.addEventListener('change', (e) => {
-      applySkillsForWorkType(e.target.value || '', { prefill: true });
+      applySkillsForWorkType(e.target.value || '');
     });
     document.getElementById('addWorkTypeOther')?.addEventListener('click', addOtherWorkType);
     document.getElementById('workTypeOther')?.addEventListener('keydown', (e) => {
