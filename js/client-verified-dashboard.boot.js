@@ -241,36 +241,6 @@
     }).then((res) => { if (res.isConfirmed) successPopup('Updated', 'Your documents have been updated successfully.'); });
   });
 
-  let jobMap = null;
-  let marker = null;
-  let selectedLat = null;
-  let selectedLng = null;
-  let mapInitialized = false;
-
-  function updateMapCoords() {
-    const latEl = document.getElementById('latitude');
-    const lngEl = document.getElementById('longitude');
-    const display = document.getElementById('selectedCoordsDisplay');
-    if (latEl) latEl.value = selectedLat;
-    if (lngEl) lngEl.value = selectedLng;
-    if (display && selectedLat != null && selectedLng != null) {
-      display.innerHTML = '<i class="fas fa-map-pin"></i> Looking up the city…';
-      const places = window.JobRequestFlow;
-      const lookup = places?.cityForCoordinates
-        ? places.cityForCoordinates(selectedLat, selectedLng)
-        : Promise.resolve('');
-      const lat = selectedLat;
-      const lng = selectedLng;
-      lookup.then((city) => {
-        if (selectedLat !== lat || selectedLng !== lng) return;
-        display.innerHTML = `<i class="fas fa-map-pin"></i> ${city || 'Pinned city'} (selected farm)`;
-        window.ClientVerifiedPortal?.applyPinToActiveFarm?.(lat, lng, city || '');
-      });
-    } else if (selectedLat != null && selectedLng != null) {
-      window.ClientVerifiedPortal?.applyPinToActiveFarm?.(selectedLat, selectedLng, '');
-    }
-  }
-
   function successPopup(title, text) {
     return Swal.fire({
       title,
@@ -281,66 +251,6 @@
       confirmButtonColor: '#1f7b3e',
     });
   }
-
-  let mapOpening = false;
-
-  function initModalMap() {
-    if (jobMap) {
-      jobMap.invalidate();
-      return;
-    }
-    if (mapOpening || !window.FarmEZPlaceMap || typeof window.FarmEZPlaceMap.openPicker !== 'function') return;
-    mapOpening = true;
-    const defaultCenter = { lat: 10.645, lng: 122.948 };
-    window.FarmEZPlaceMap.openPicker('jobMap', defaultCenter, {
-      onChange(pos) {
-        selectedLat = pos.lat;
-        selectedLng = pos.lng;
-        updateMapCoords();
-      },
-    }).then((api) => {
-      mapOpening = false;
-      if (!api) return;
-      jobMap = api;
-      marker = api;
-      selectedLat = defaultCenter.lat;
-      selectedLng = defaultCenter.lng;
-      updateMapCoords();
-      mapInitialized = true;
-    });
-  }
-
-  document.getElementById('gpsBtnModal')?.addEventListener('click', function gpsLocate() {
-    const btn = this;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Locating...';
-    btn.disabled = true;
-    if (!navigator.geolocation) {
-      alert('Geolocation not supported');
-      btn.disabled = false;
-      btn.innerHTML = '<i class="fas fa-crosshairs"></i> Use My GPS Location';
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        if (jobMap) {
-          jobMap.setLocation(pos.coords.latitude, pos.coords.longitude, 14);
-          selectedLat = pos.coords.latitude;
-          selectedLng = pos.coords.longitude;
-          updateMapCoords();
-        }
-        btn.innerHTML = '<i class="fas fa-check"></i> Location Found';
-        setTimeout(() => {
-          btn.innerHTML = '<i class="fas fa-crosshairs"></i> Use My GPS Location';
-          btn.disabled = false;
-        }, 2000);
-      },
-      () => {
-        alert('Could not get location');
-        btn.innerHTML = '<i class="fas fa-crosshairs"></i> Use My GPS Location';
-        btn.disabled = false;
-      }
-    );
-  });
 
   const postJobModal = document.getElementById('postJobModal');
   function stopNumberWheel(id) {
@@ -358,18 +268,6 @@
       window.ClientVerifiedPortal?.renderFarmSites?.();
     }
     if (postJobModal) postJobModal.style.display = 'flex';
-    setTimeout(() => {
-      if (!mapInitialized) initModalMap();
-      else if (jobMap) {
-        jobMap.invalidate();
-        if (selectedLat == null || selectedLng == null) {
-          const pos = jobMap.getPosition();
-          selectedLat = pos.lat;
-          selectedLng = pos.lng;
-        }
-        updateMapCoords();
-      }
-    }, 200);
   }
 
   document.querySelectorAll('#floatingPostBtn, #requestsPostBtn').forEach((btn) => {

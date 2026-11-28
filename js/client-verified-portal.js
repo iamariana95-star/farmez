@@ -4768,9 +4768,6 @@
     const notes = site.notes || '';
     const lat = site.latitude != null && !Number.isNaN(Number(site.latitude)) ? site.latitude : '';
     const lng = site.longitude != null && !Number.isNaN(Number(site.longitude)) ? site.longitude : '';
-    const pinNote = lat !== '' && lng !== ''
-      ? `Pinned: ${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)}`
-      : 'No map pin yet — select this farm, then pin on the map below.';
     return `<div class="farm-site-card" data-farm-site-id="${escapeHtml(id)}" data-active="0">
       <div class="farm-site-card-head">
         <strong>Farm ${index + 1}</strong>
@@ -4806,7 +4803,6 @@
       </div>
       <label style="font-size:12px;display:block;margin-top:8px;">Notes</label>
       <textarea class="farm-site-notes" rows="2" placeholder="Optional notes for this farm">${escapeHtml(notes)}</textarea>
-      <p class="farm-site-pin-note">${escapeHtml(pinNote)}</p>
       <input type="hidden" class="farm-site-lat" value="${escapeHtml(String(lat))}">
       <input type="hidden" class="farm-site-lng" value="${escapeHtml(String(lng))}">
     </div>`;
@@ -4952,7 +4948,7 @@
         return Swal.fire('Farm name', `Enter a name for farm ${i + 1}.`, 'warning');
       }
       if (!site.location && (site.latitude == null || site.longitude == null)) {
-        return Swal.fire('Farm location', `Enter a location (or pin the map) for “${site.name}”.`, 'warning');
+        return Swal.fire('Farm location', `Enter a location for “${site.name}”.`, 'warning');
       }
       if (!Number.isFinite(site.workersNeeded) || site.workersNeeded < 1) {
         return Swal.fire('Workers per farm', `Enter how many workers “${site.name}” needs (at least 1).`, 'warning');

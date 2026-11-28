@@ -11,8 +11,6 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
     <!-- Leaflet CSS + JS -->
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/sweetalert2/11.14.5/sweetalert2.all.min.js"></script>
     <style>
@@ -621,11 +619,6 @@
         .partner-badge { display: inline-block; margin-bottom: 8px; padding: 3px 8px; border-radius: 999px; background: #e7f6ec; color: #0f4b2b; font-size: 11px; font-weight: 700; letter-spacing: .03em; }
         .partner-note, .partner-error { font-size: 14px; color: #1c3a2b; }
         .partner-error { color: #9b2c2c; }
-        .farm-site-pin-note {
-            margin-top: 8px;
-            font-size: 12px;
-            color: #6f9a7c;
-        }
         .farm-site-remove {
             border: none;
             background: transparent;
@@ -633,35 +626,6 @@
             cursor: pointer;
             font-size: 12px;
             font-weight: 600;
-        }
-
-        .map-container {
-            height: 280px;
-            border-radius: 16px;
-            overflow: hidden;
-            border: 1px solid #e2ede5;
-            margin-top: 8px;
-        }
-
-        .gps-btn {
-            background: #f4fbf6;
-            border: 1px solid #c8e6b5;
-            padding: 8px 12px;
-            border-radius: 40px;
-            font-size: 12px;
-            cursor: pointer;
-            margin-bottom: 10px;
-            width: auto;
-        }
-
-        .selected-coords {
-            font-size: 11px;
-            background: #f4fbf6;
-            padding: 6px 10px;
-            border-radius: 40px;
-            margin-top: 8px;
-            color: #1f7b3e;
-            text-align: center;
         }
 
         .btn-primary-modal {
@@ -1478,13 +1442,6 @@
                 <input type="hidden" id="latitude" value="">
                 <input type="hidden" id="longitude" value="">
             </div>
-            <div class="form-group">
-                <label><i class="fas fa-draw-polygon"></i> Pin selected farm on map (optional)</label>
-                <p class="form-hint" style="margin:0 0 8px;font-size:12px;color:#6f9a7c;">Select a farm row above, then pin or use GPS. The pin is saved on that farm only.</p>
-                <button type="button" id="gpsBtnModal" class="gps-btn"><i class="fas fa-crosshairs"></i> Use My GPS Location</button>
-                <div id="jobMap" class="map-container"></div>
-                <div class="selected-coords" id="selectedCoordsDisplay"><i class="fas fa-crosshairs"></i> No location selected — click on map</div>
-            </div>
             <div class="form-row-dates">
                 <div class="form-group"><label>Start Date *</label><input type="date" id="startDate" required></div>
                 <div class="form-group"><label>End Date *</label><input type="date" id="endDate" required></div>
@@ -1727,8 +1684,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/client-verified-portal.js?v=20261128d"></script>
-    <script src="js/farmez-place-map.js?v=20261028aa"></script>
-    <script src="js/client-verified-dashboard.boot.js?v=20261128b"></script>
+<script src="js/client-verified-portal.js?v=20261128e"></script>
+    <script src="js/client-verified-dashboard.boot.js?v=20261128e"></script>
 </body>
 </html>
