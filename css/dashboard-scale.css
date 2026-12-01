@@ -615,7 +615,7 @@
 }
 .svc-suggestions {
     position: fixed;
-    z-index: 1200;
+    z-index: 3200;
     list-style: none;
     margin: 0;
     padding: 10px;
@@ -626,6 +626,10 @@
     max-height: 420px;
     overflow-y: auto;
     overscroll-behavior: contain;
+}
+.svc-suggestions[hidden] {
+    display: none !important;
+    pointer-events: none !important;
 }
 .svc-suggestions::-webkit-scrollbar { width: 8px; }
 .svc-suggestions::-webkit-scrollbar-thumb {

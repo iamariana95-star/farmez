@@ -244,8 +244,22 @@
       if (openOnFocus) refreshSuggestions();
     });
 
-    window.addEventListener('scroll', () => {
-      if (!listEl.hidden) placeSuggestions();
+    // Close before other controls (Cancel / Add farm / View request) receive the click.
+    document.addEventListener('mousedown', (e) => {
+      if (listEl.hidden) return;
+      if (e.target.closest('.svc-autocomplete') === container.querySelector('.svc-autocomplete')) return;
+      if (listEl.contains(e.target)) return;
+      hideSuggestions();
+    }, true);
+
+    window.addEventListener('scroll', (e) => {
+      if (listEl.hidden) return;
+      if (e.target === listEl || listEl.contains(e.target)) {
+        placeSuggestions();
+        return;
+      }
+      // Keep the fixed menu from covering action buttons after the modal scrolls.
+      hideSuggestions();
     }, true);
     window.addEventListener('resize', () => {
       if (!listEl.hidden) placeSuggestions();

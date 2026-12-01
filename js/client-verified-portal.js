@@ -600,12 +600,35 @@
     applyRequestPane();
   }
 
+  let idleLoaderTimer = null;
+
   function setIdleLoader(visible, message) {
     const el = document.getElementById('pageIdleLoader');
     if (!el) return;
     const title = document.getElementById('pageIdleLoaderText');
     if (title && message) title.textContent = message;
+    if (idleLoaderTimer) {
+      clearTimeout(idleLoaderTimer);
+      idleLoaderTimer = null;
+    }
     el.hidden = !visible;
+    // Never leave the full-page blocker up if Firebase/API init stalls.
+    if (visible) {
+      idleLoaderTimer = setTimeout(() => {
+        el.hidden = true;
+        idleLoaderTimer = null;
+      }, 12000);
+    }
+  }
+
+  function withTimeout(promise, ms, label) {
+    let timer = null;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label || 'Request'} timed out`)), ms);
+    });
+    return Promise.race([Promise.resolve(promise), timeout]).finally(() => {
+      if (timer) clearTimeout(timer);
+    });
   }
 
   function getAgency(id) {
@@ -4367,7 +4390,10 @@
 
   function skillCatalog(workType) {
     const type = currentWorkType(workType);
-    if (type && window.FarmEZLaborTypes?.skillGroupsForWorkType) {
+    // Keep skills empty until a type of work is chosen so the dropdown
+    // cannot open over View request / Add another farm / Cancel.
+    if (!type) return [];
+    if (window.FarmEZLaborTypes?.skillGroupsForWorkType) {
       return groupedCatalog(window.FarmEZLaborTypes.skillGroupsForWorkType(type));
     }
     return groupedCatalog(window.FarmEZLaborTypes?.SKILL_GROUPS);
@@ -6448,10 +6474,26 @@
       e.preventDefault();
       addOtherWorkType();
     });
-    document.getElementById('addFarmSiteBtn')?.addEventListener('click', addFarmSiteRow);
-    document.getElementById('previousFarmBtn')?.addEventListener('click', () => showFarmStep(farmStepIndex - 1));
-    document.getElementById('cancelFarmBtn')?.addEventListener('click', cancelJobPostingStep);
-    document.getElementById('viewRequestBtn')?.addEventListener('click', openRequestSummary);
+    document.getElementById('addFarmSiteBtn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      addFarmSiteRow();
+    });
+    document.getElementById('previousFarmBtn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showFarmStep(farmStepIndex - 1);
+    });
+    document.getElementById('cancelFarmBtn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      cancelJobPostingStep();
+    });
+    document.getElementById('viewRequestBtn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openRequestSummary();
+    });
     document.getElementById('viewFarmRequestBtn')?.addEventListener('click', openRequestSummary);
     document.getElementById('closeViewRequestBtn')?.addEventListener('click', closeRequestSummary);
     document.getElementById('viewRequestModal')?.addEventListener('click', (e) => {
@@ -7060,13 +7102,25 @@
     async init() {
       setIdleLoader(true, 'Please wait while we load your dashboard…');
       try {
-        await loadAgenciesFromDatabase();
+        try {
+          await withTimeout(loadAgenciesFromDatabase(), 10000, 'Agency load');
+        } catch (err) {
+          console.warn('Agency load skipped:', err);
+        }
         const Flow = flowApi();
         const client = getClientInfo();
         if (Flow?.hydrate && (client.id || client.name)) {
-          await Flow.hydrate({ clientId: client.id, clientName: client.name });
+          try {
+            await withTimeout(Flow.hydrate({ clientId: client.id, clientName: client.name }), 10000, 'Flow hydrate');
+          } catch (err) {
+            console.warn('Flow hydrate skipped:', err);
+          }
         }
-        await loadJobsFromDatabase();
+        try {
+          await withTimeout(loadJobsFromDatabase(), 10000, 'Jobs load');
+        } catch (err) {
+          console.warn('Jobs load skipped:', err);
+        }
         initStorage();
         window.addEventListener('farmez:job-flows', () => {
           syncJobsFromFlow();
@@ -7074,8 +7128,8 @@
           if (!settleDraft) return;
           const modal = document.getElementById('settlePayModal');
           if (!modal || modal.style.display === 'none') return;
-          const Flow = flowApi();
-          const fresh = Flow?.getFlow?.(settleDraft.job?.id, settleDraft.flow?.agencyId) || Flow?.getFlowById?.(settleDraft.flow?.id);
+          const FlowLive = flowApi();
+          const fresh = FlowLive?.getFlow?.(settleDraft.job?.id, settleDraft.flow?.agencyId) || FlowLive?.getFlowById?.(settleDraft.flow?.id);
           if (fresh) settleDraft.flow = fresh;
           renderSettlement();
         });
@@ -7114,6 +7168,8 @@
           await refreshFromDatabase();
           renderAll();
         };
+      } catch (err) {
+        console.error('Client dashboard init failed:', err);
       } finally {
         setIdleLoader(false);
       }
