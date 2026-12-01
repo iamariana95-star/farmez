@@ -1428,8 +1428,8 @@
             </div>
             <div class="form-group"><label>Province *</label><input type="text" id="workerProvince" required placeholder="e.g., Negros Occidental"></div>
             <div class="form-group">
-                <label for="workerSkillSelect">Skills</label>
-                <div id="workerSkillPicker" class="job-type-picker"></div>
+                <label id="workerSkillsLabel">Skills</label>
+                <div id="workerSkillPicker" class="job-type-picker" role="group" aria-labelledby="workerSkillsLabel"></div>
                 <p class="form-hint" style="margin:8px 0 0;font-size:12px;color:#6f9a7c;">Choose this worker’s skills. Add any other skill in the field below.</p>
                 <div class="skill-input-row" style="margin-top:8px;">
                     <input type="text" id="workerCustomSkill" placeholder="Other work this person can do">

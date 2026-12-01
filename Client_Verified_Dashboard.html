@@ -1435,8 +1435,8 @@
                 <select id="clientWorkType" required><option value="">Select a type of work</option></select>
             </div>
             <div class="form-group">
-                <label for="workTypeSelect">Skills *</label>
-                <div id="workTypePicker" class="job-type-picker"></div>
+                <label id="workTypeSkillsLabel">Skills *</label>
+                <div id="workTypePicker" class="job-type-picker" role="group" aria-labelledby="workTypeSkillsLabel"></div>
                 <p class="form-hint" id="skillsFilterHint" style="margin:8px 0 0;font-size:12px;color:#6f9a7c;">Choose a type of work first. Skills will only show for that type.</p>
                 <div class="skill-input-row" style="margin-top:8px;">
                     <input type="text" id="workTypeOther" placeholder="Other work to be done">
