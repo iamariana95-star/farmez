@@ -17,7 +17,7 @@ import {
   getAdmin, getAllAdmins, createAdmin,
   addNotification, subscribeNotifications,
   queryDocuments
-} from "./firebase-db-service.js?v=20261110a";
+} from "./firebase-db-service.js?v=20260301b";
 import {
   createLaborRequest, getLaborRequest, updateLaborRequest,
   getLaborRequestsByClient, getAllLaborRequests, subscribeLaborRequests,
@@ -26,7 +26,7 @@ import {
   getMatchesForRequest, getMatchesForAgency, getAllJobMatches,
   saveJobFlow, patchWorkerAvailability, listJobFlows, subscribeJobFlows,
   saveAgencyRating, listAgencyRatings
-} from "./firebase-posting-service.js?v=20261125a";
+} from "./firebase-posting-service.js?v=20260301b";
 import {
   ensureLaborServicesSeeded, getLaborServices, addLaborService,
   updateLaborService, deactivateLaborService,

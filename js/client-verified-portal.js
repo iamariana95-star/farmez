@@ -636,8 +636,24 @@
     return getAgencyCatalog().find((a) => String(a.id) === sid) || null;
   }
 
+  function mockAgencyFallback() {
+    const mock = window.FarmEZMockRegistry?.MOCK_AGENCIES;
+    if (!Array.isArray(mock) || !mock.length) return [];
+    return mock.map((agency) => normalizeAgencyCard({
+      ...agency,
+      is_verified: true,
+      verified: true,
+      available_workers: agency.availableWorkers || 8,
+      job_types: agency.jobTypes || agency.services || ['Harvesting', 'Planting', 'Weeding'],
+      hourlyRate: agency.hourlyRate || 500,
+    })).filter(Boolean);
+  }
+
   async function loadAgenciesFromDatabase() {
     try {
+      if (window.farmezAPI?.waitForAuth) {
+        await withTimeout(window.farmezAPI.waitForAuth(), 8000, 'Auth wait').catch(() => null);
+      }
       const data = await farmezAPI.getVerifiedAgencies();
       let ratings = [];
       try {
@@ -654,22 +670,44 @@
           card.ratingCount = mine.length;
         }
         return card;
-      });
+      }).filter(Boolean);
+      if (!agencyCatalog.length) {
+        console.warn('No verified agencies from Firebase; using local demo agencies.');
+        agencyCatalog = mockAgencyFallback();
+      }
       return agencyCatalog.length > 0;
     } catch (e) {
       console.warn('Could not load agencies. Check your connection and try again.', e);
-      agencyCatalog = [];
+      agencyCatalog = mockAgencyFallback();
       return agencyCatalog.length > 0;
     }
   }
 
   async function loadJobsFromDatabase() {
     const clientId = getClientId();
-    if (!clientId) return false;
+    if (!clientId) {
+      console.warn('No client id in session; cannot load Firebase jobs.');
+      return false;
+    }
     try {
+      if (window.farmezAPI?.waitForAuth) {
+        const uid = await withTimeout(window.farmezAPI.waitForAuth(), 8000, 'Auth wait').catch(() => null);
+        if (uid && String(uid) !== String(clientId)) {
+          console.warn('Session client id does not match Firebase auth uid', { clientId, uid });
+        }
+        if (!uid) {
+          console.warn('Firebase auth is not signed in; jobs query may be empty.');
+        }
+      }
       const requests = await farmezAPI.getLaborRequestsByClient(clientId);
-      state.jobs = dedupeJobs((requests || []).map(normalizeLaborRequest).filter(Boolean)
+      const remoteJobs = dedupeJobs((requests || []).map(normalizeLaborRequest).filter(Boolean)
         .sort((a, b) => new Date(b.datePosted || 0) - new Date(a.datePosted || 0)));
+      // Empty remote should not wipe local draft/history; let initStorage merge local.
+      if (!remoteJobs.length) {
+        console.info('No Firebase labor_requests for this client yet.');
+        return false;
+      }
+      state.jobs = remoteJobs;
       state.matches = {};
       await Promise.all(state.jobs.map(async (job) => {
         if (job.id) {

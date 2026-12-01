@@ -61,11 +61,21 @@ function subscribeCollection(col, conditions, callback) {
 const getAgency          = (id)   => getDocument("agencies", id);
 const updateAgency       = (id, d) => updateDocument("agencies", id, d);
 async function getVerifiedAgencies() {
-  const rows = await queryDocuments("agencies");
+  // Firestore rules only allow clients to read verified agency docs.
+  // An unfiltered collection query fails with permission-denied for non-admins.
+  let rows = [];
+  try {
+    rows = await queryDocuments("agencies", [
+      { field: "is_verified", op: "==", value: true }
+    ]);
+  } catch (err) {
+    console.warn("Verified agency query failed:", err && err.message ? err.message : err);
+    rows = [];
+  }
   return (rows || []).filter((a) => {
     const verified = a.is_verified === true || a.is_verified === 1 || a.is_verified === "1";
     const status = String(a.status || "").toLowerCase();
-    if (status && status !== "approved") return false;
+    if (status && status !== "approved" && status !== "verified") return false;
     return verified;
   });
 }
