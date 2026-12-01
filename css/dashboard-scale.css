@@ -2561,10 +2561,13 @@
     background: #fff;
     color: #0f4b2b;
     border-radius: 999px;
-    padding: 4px 10px;
+    padding: 6px 12px;
     font-size: 12px;
     font-weight: 700;
     cursor: pointer;
+    position: relative;
+    z-index: 2;
+    pointer-events: auto;
 }
 
 .attendance-choice.is-on {

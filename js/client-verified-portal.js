@@ -6233,8 +6233,15 @@
     if (flowStatus === 'job_in_progress' || flowStatus === 'extension_pending') return 'In progress';
     const ids = flow?.deployment?.workerIds || [];
     const tracks = flow?.deployment?.workerTracks || [];
-    const hasCrew = ids.length > 0 || tracks.length > 0;
-    if (hasCrew && (flowStatus === 'workers_deployed' || ['deployed', 'in_progress'].includes(String(flow?.deployment?.status || '')))) return 'Deployed';
+    const hasCrew = ids.length > 0 || tracks.length > 0 || !!person?.id;
+    const deployStatus = String(flow?.deployment?.status || '').toLowerCase();
+    if (hasCrew && (
+      flowStatus === 'workers_deployed'
+      || flowStatus === 'agreement_confirmed'
+      || flowStatus === 'agency_approved'
+      || ['deployed', 'in_progress', 'scheduled'].includes(deployStatus)
+    )) return 'Deployed';
+    if (hasCrew) return 'Deployed';
     return 'Pending';
   }
 
@@ -6304,22 +6311,47 @@
     const Flow = flowApi();
     const flow = Flow?.getFlowById(flowId);
     const normalized = normalizeAttendance(mark);
-    if (!flow?.deployment || !normalized || !workerId) return;
-    const day = clampAttendanceDate(flow, dateValue || attendanceDateForFlow(flow));
-    state.attendanceDateByFlow[String(flow.id)] = day;
+    const wid = String(workerId || '').trim();
+    if (!flow) {
+      Swal.fire('Could not save', 'This job could not be opened. Refresh and try again.', 'warning');
+      return false;
+    }
+    if (!normalized || !wid) {
+      Swal.fire('Could not save', 'Pick Present, Absent, or Excuse for a worker.', 'warning');
+      return false;
+    }
+    if (!flow.deployment || typeof flow.deployment !== 'object') {
+      flow.deployment = {
+        workersAssigned: 0,
+        workerIds: [],
+        workerTracks: [],
+        startDate: flow.startDate || '',
+        endDate: flow.endDate || '',
+        status: 'deployed',
+      };
+    }
+    if (!Array.isArray(flow.deployment.workerIds)) flow.deployment.workerIds = [];
     if (!Array.isArray(flow.deployment.workerTracks)) flow.deployment.workerTracks = [];
-    let row = flow.deployment.workerTracks.find((item) => String(item.workerId) === String(workerId));
+    if (!flow.deployment.workerIds.some((id) => String(id) === wid)) {
+      flow.deployment.workerIds.push(wid);
+    }
+    const day = clampAttendanceDate(flow, dateValue || attendanceDateForFlow(flow));
+    if (!state.attendanceDateByFlow || typeof state.attendanceDateByFlow !== 'object') {
+      state.attendanceDateByFlow = {};
+    }
+    state.attendanceDateByFlow[String(flow.id)] = day;
+    let row = flow.deployment.workerTracks.find((item) => String(item.workerId) === wid);
     const people = workersForFlow(flow);
-    const person = people.find((item) => String(item.id) === String(workerId));
+    const person = people.find((item) => String(item.id) === wid);
     if (!row) {
       row = {
-        workerId,
-        name: person?.name || workerId,
+        workerId: wid,
+        name: person?.name || wid,
         status: person?.fieldStatus || 'Scheduled',
         note: '',
         place: person?.place || '',
         progress: Number(person?.progress) || 0,
-        dailyLog: [],
+        dailyLog: Array.isArray(person?.dailyLog) ? person.dailyLog.slice() : [],
         attendance: '',
         attendanceDate: '',
       };
@@ -6335,7 +6367,15 @@
       at: new Date().toISOString(),
       by: 'client',
     });
-    Flow.upsertFlow?.(flow);
+    flow.deployment.workersAssigned = flow.deployment.workerIds.length;
+    if (typeof Flow.upsertFlow === 'function') Flow.upsertFlow(flow);
+    else if (typeof Flow.save === 'function') {
+      const all = Flow.load?.() || [];
+      const idx = all.findIndex((item) => String(item.id) === String(flow.id));
+      if (idx >= 0) all[idx] = flow;
+      else all.unshift(flow);
+      Flow.save(all);
+    }
     const N = notifyApi();
     if (N) {
       N.notifyJob(
@@ -6349,6 +6389,7 @@
     const mount = document.getElementById('matchedCrewList');
     if (mount) mount.removeAttribute('data-crew');
     renderMatchedCrew();
+    return true;
   }
 
   function clientDeploymentSummary() {
@@ -6410,11 +6451,17 @@
     return `+63 ${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
   }
 
+  function crewCanMarkAttendance(flow, status) {
+    if (!flow?.id || !status) return false;
+    if (['Completed', 'Inactive'].includes(status)) return false;
+    return true;
+  }
+
   function crewRowHtml(flow, job, worker, attendanceDate) {
     const status = clientWorkStatus(flow, worker);
     const day = attendanceDate || attendanceDateForFlow(flow);
     const mark = clientAttendance(worker, day);
-    const canMark = ['Deployed', 'In progress'].includes(status);
+    const canMark = crewCanMarkAttendance(flow, status) && !!worker?.id;
     const note = String(worker.note || worker.reason || '').trim();
     const noteHtml = note && !/^\d+\s*%/.test(note) ? `<p class="work-note">${escapeHtml(note)}</p>` : '';
     const farmLabel = worker.siteName || worker.place || workerPlace(worker, flow, job) || '—';
@@ -6968,7 +7015,7 @@
     document.body.addEventListener('change', (e) => {
       const input = e.target.closest('[data-action="attendance-date"]');
       if (!input) return;
-      const flowId = input.dataset.flowId;
+      const flowId = input.getAttribute('data-flow-id') || input.dataset.flowId;
       if (!flowId) return;
       if (!state.attendanceDateByFlow || typeof state.attendanceDateByFlow !== 'object') state.attendanceDateByFlow = {};
       const Flow = flowApi();
@@ -6977,6 +7024,19 @@
       const mount = document.getElementById('matchedCrewList');
       if (mount) mount.removeAttribute('data-crew');
       renderMatchedCrew();
+    });
+
+    document.getElementById('matchedCrewList')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-action="set-attendance"]');
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setClientAttendance(
+        btn.getAttribute('data-flow-id') || btn.dataset.flowId,
+        btn.getAttribute('data-worker-id') || btn.dataset.workerId,
+        btn.getAttribute('data-mark') || btn.dataset.mark,
+        btn.getAttribute('data-date') || btn.dataset.date
+      );
     });
 
     document.body.addEventListener('click', (e) => {
@@ -7007,7 +7067,14 @@
         openRateAgency(agencyId, btn.dataset.agencyName, rateJob);
       }
       if (action === 'set-attendance') {
-        setClientAttendance(btn.dataset.flowId, btn.dataset.workerId, btn.dataset.mark, btn.dataset.date);
+        e.preventDefault();
+        e.stopPropagation();
+        setClientAttendance(
+          btn.getAttribute('data-flow-id') || btn.dataset.flowId,
+          btn.getAttribute('data-worker-id') || btn.dataset.workerId,
+          btn.getAttribute('data-mark') || btn.dataset.mark,
+          btn.getAttribute('data-date') || btn.dataset.date
+        );
         return;
       }
       if (action === 'worker-skills') {
