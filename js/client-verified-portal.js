@@ -6174,14 +6174,20 @@
     if (raw === 'present') return 'present';
     if (raw === 'absent') return 'absent';
     if (raw === 'excuse' || raw === 'excused' || raw === 'late') return 'excuse';
+    if (raw === 'unmarked' || raw === 'not_marked' || raw === 'not marked' || raw === 'clear' || raw === 'none') return '';
     return '';
+  }
+
+  function isClearAttendanceMark(value) {
+    const raw = String(value || '').trim().toLowerCase();
+    return !raw || raw === 'unmarked' || raw === 'not_marked' || raw === 'not marked' || raw === 'clear' || raw === 'none';
   }
 
   function attendanceLabel(mark) {
     if (mark === 'present') return 'Present';
     if (mark === 'absent') return 'Absent';
     if (mark === 'excuse') return 'Excuse';
-    return 'Attendance';
+    return 'Not marked';
   }
 
   function jobAttendanceBounds(flow) {
@@ -6269,7 +6275,7 @@
   }
 
   function attendancePill(mark) {
-    if (!mark) return '<span class="work-note">Attendance</span>';
+    if (!mark) return '<span class="work-note">Not marked</span>';
     return `<span class="work-pill attend-${mark}">${escapeHtml(attendanceLabel(mark))}</span>`;
   }
 
@@ -6278,6 +6284,10 @@
     const date = String(entry?.date || '');
     if (!date) return list;
     const idx = list.findIndex((item) => item && item.date === date);
+    if (isClearAttendanceMark(entry?.attendance)) {
+      if (idx >= 0) list.splice(idx, 1);
+      return list.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+    }
     if (idx >= 0) list[idx] = { ...list[idx], ...entry };
     else list.push(entry);
     return list.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
@@ -6288,7 +6298,14 @@
     const id = escapeHtml(workerId || '');
     const day = escapeHtml(date || '');
     const who = escapeHtml(name || 'this worker');
-    return `<div class="attendance-switch" role="group" aria-label="Attendance for ${who} on ${day}">${['present', 'absent', 'excuse'].map((value) => `<button type="button" class="attendance-choice${mark === value ? ' is-on' : ''}" data-action="set-attendance" data-flow-id="${fid}" data-worker-id="${id}" data-date="${day}" data-mark="${value}">${attendanceLabel(value)}</button>`).join('')}</div>`;
+    const current = mark || 'unmarked';
+    const options = [
+      { value: 'present', label: 'Present' },
+      { value: 'absent', label: 'Absent' },
+      { value: 'excuse', label: 'Excuse' },
+      { value: 'unmarked', label: 'Not marked' },
+    ];
+    return `<div class="attendance-switch" role="group" aria-label="Attendance for ${who} on ${day}">${options.map((option) => `<button type="button" class="attendance-choice${current === option.value ? ' is-on' : ''}${option.value === 'unmarked' ? ' is-unmarked' : ''}" data-action="set-attendance" data-flow-id="${fid}" data-worker-id="${id}" data-date="${day}" data-mark="${option.value}">${option.label}</button>`).join('')}</div>`;
   }
 
   function attendanceDateBarHtml(flow) {
@@ -6303,21 +6320,22 @@
       <label>Attendance date
         <input type="date" data-action="attendance-date" data-flow-id="${escapeHtml(flow.id)}"${minAttr}${maxAttr} value="${escapeHtml(selected)}">
       </label>
-      <p class="attendance-date-hint">Mark Present, Absent, or Excuse for the selected date. Allowed range: ${escapeHtml(rangeText)}.</p>
+      <p class="attendance-date-hint">Mark Present, Absent, Excuse, or Not marked for the selected date. Allowed range: ${escapeHtml(rangeText)}.</p>
     </div>`;
   }
 
   function setClientAttendance(flowId, workerId, mark, dateValue) {
     const Flow = flowApi();
     const flow = Flow?.getFlowById(flowId);
-    const normalized = normalizeAttendance(mark);
+    const clearing = isClearAttendanceMark(mark);
+    const normalized = clearing ? '' : normalizeAttendance(mark);
     const wid = String(workerId || '').trim();
     if (!flow) {
       Swal.fire('Could not save', 'This job could not be opened. Refresh and try again.', 'warning');
       return false;
     }
-    if (!normalized || !wid) {
-      Swal.fire('Could not save', 'Pick Present, Absent, or Excuse for a worker.', 'warning');
+    if (!wid || (!clearing && !normalized)) {
+      Swal.fire('Could not save', 'Pick Present, Absent, Excuse, or Not marked for a worker.', 'warning');
       return false;
     }
     if (!flow.deployment || typeof flow.deployment !== 'object') {
@@ -6357,8 +6375,6 @@
       };
       flow.deployment.workerTracks.push(row);
     }
-    row.attendance = normalized;
-    row.attendanceDate = day;
     row.dailyLog = upsertDailyLog(row.dailyLog, {
       date: day,
       attendance: normalized,
@@ -6367,6 +6383,14 @@
       at: new Date().toISOString(),
       by: 'client',
     });
+    if (clearing) {
+      const next = (row.dailyLog || []).find((item) => normalizeAttendance(item?.attendance));
+      row.attendance = next ? normalizeAttendance(next.attendance) : '';
+      row.attendanceDate = next ? String(next.date || '') : '';
+    } else {
+      row.attendance = normalized;
+      row.attendanceDate = day;
+    }
     flow.deployment.workersAssigned = flow.deployment.workerIds.length;
     if (typeof Flow.upsertFlow === 'function') Flow.upsertFlow(flow);
     else if (typeof Flow.save === 'function') {
@@ -6507,13 +6531,22 @@
     return groups;
   }
 
+  function sortFlowsNewestFirst(flows) {
+    return [...(flows || [])].sort((a, b) => {
+      const ta = new Date(a?.updatedAt || a?.createdAt || a?.deployment?.updatedAt || a?.startDate || 0).getTime();
+      const tb = new Date(b?.updatedAt || b?.createdAt || b?.deployment?.updatedAt || b?.startDate || 0).getTime();
+      if (Number.isFinite(tb) && Number.isFinite(ta) && tb !== ta) return tb - ta;
+      return String(b?.id || '').localeCompare(String(a?.id || ''));
+    });
+  }
+
   function renderMatchedCrew() {
     const mount = document.getElementById('matchedCrewList');
     if (!mount) return;
     const Flow = flowApi();
     const client = getClientInfo();
     const flows = Flow
-      ? Flow.getFlowsForClient(client.id, client.name).filter(flowIsUnderContract)
+      ? sortFlowsNewestFirst(Flow.getFlowsForClient(client.id, client.name).filter(flowIsUnderContract))
       : [];
     const overviewMount = document.getElementById('jobProgressOverview');
     if (overviewMount) {

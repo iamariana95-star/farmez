@@ -1650,6 +1650,12 @@
       });
     }
     rows = applyTabFilters(rows, 'clientRequests', (r) => r.dateNeeded, (r) => r.clientName || r.jobTitle);
+    rows = rows.slice().sort((a, b) => {
+      const ta = new Date(a.receivedAt || a.updatedAt || a.startDate || a.dateNeeded || 0).getTime();
+      const tb = new Date(b.receivedAt || b.updatedAt || b.startDate || b.dateNeeded || 0).getTime();
+      if (Number.isFinite(tb) && Number.isFinite(ta) && tb !== ta) return tb - ta;
+      return String(b.flowId || b.id || '').localeCompare(String(a.flowId || a.id || ''));
+    });
     tbody.innerHTML = rows.length ? rows.map((r) => `
       <tr class="confirm-row" role="button" tabindex="0" aria-label="Review ${escapeHtml(r.clientName)} request" data-action="view-request" data-id="${escapeHtml(r.flowId || r.id)}">
         <td>${escapeHtml(shortRequestCode(r))}</td><td>${escapeHtml(r.clientName)}</td><td>${escapeHtml(r.jobTitle)}${alsoAssignedNote(r)}</td>
@@ -2690,7 +2696,7 @@
     if (mark === 'present') return 'Present';
     if (mark === 'absent') return 'Absent';
     if (mark === 'excuse') return 'Excuse';
-    return 'Attendance';
+    return 'Not marked';
   }
 
   function jobAttendanceBounds(flow) {
@@ -2752,13 +2758,13 @@
     const total = ids.size;
     const marked = total - unmarked;
     if (!marked) {
-      return `<span class="work-note">Attendance</span><div style="font-size:11px;color:#6f9a7c;margin-top:4px;">${escapeHtml(formatDate(day))} · 0/${total} marked</div>`;
+      return `<span class="work-note">Not marked</span><div style="font-size:11px;color:#6f9a7c;margin-top:4px;">${escapeHtml(formatDate(day))} · 0/${total} marked</div>`;
     }
     return `<div style="display:flex;flex-wrap:wrap;gap:4px;">
       ${present ? `<span class="work-pill attend-present">${present} Present</span>` : ''}
       ${absent ? `<span class="work-pill attend-absent">${absent} Absent</span>` : ''}
       ${excuse ? `<span class="work-pill attend-excuse">${excuse} Excuse</span>` : ''}
-      ${unmarked ? `<span class="work-note">${unmarked} open</span>` : ''}
+      ${unmarked ? `<span class="work-note">${unmarked} Not marked</span>` : ''}
     </div><div style="font-size:11px;color:#6f9a7c;margin-top:4px;">${escapeHtml(formatDate(day))}</div>`;
   }
 
@@ -2814,7 +2820,7 @@
   }
 
   function attendancePill(mark) {
-    if (!mark) return '<span class="work-note">Attendance</span>';
+    if (!mark) return '<span class="work-note">Not marked</span>';
     return `<span class="work-pill attend-${mark}">${escapeHtml(attendanceLabel(mark))}</span>`;
   }
 

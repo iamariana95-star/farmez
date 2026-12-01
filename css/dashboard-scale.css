@@ -2586,6 +2586,15 @@
     background: #9a6700;
     border-color: #9a6700;
 }
+.attendance-choice.is-unmarked {
+    color: #5a7f6a;
+}
+.attendance-choice.is-on.is-unmarked,
+.attendance-choice.is-on[data-mark="unmarked"] {
+    background: #eef4f0;
+    border-color: #c5dccb;
+    color: #0f4b2b;
+}
 
 .work-pill {
     display: inline-block;
