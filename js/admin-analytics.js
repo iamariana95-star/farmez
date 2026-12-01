@@ -68,8 +68,8 @@
   }
 
   function isCompletedStatus(status) {
-    const s = String(status || '').toLowerCase();
-    return s === 'completed' || s === 'job completed' || s === 'rated / archived';
+    const s = String(status || '').toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    return s === 'completed' || s === 'job completed' || s === 'rated archived' || s === 'rated / archived';
   }
 
   function locationKey(loc) {

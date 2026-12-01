@@ -123,6 +123,8 @@
   let cache = [];
   const pendingWrites = new Map();
   let flushTimer = null;
+  let flushing = false;
+  let lastPersistOk = true;
   let flowUnsub = null;
 
   function postingKey(flow) {
@@ -187,26 +189,60 @@
   }
 
   async function flushPersist() {
-    const api = global.farmezAPI;
-    if (!api || typeof api.saveJobFlow !== 'function') {
-      flushTimer = setTimeout(flushPersist, 400);
-      return;
-    }
-    const batch = [...pendingWrites.entries()];
-    pendingWrites.clear();
-    let failed = false;
-    for (const [id, flow] of batch) {
-      try {
-        await api.saveJobFlow(id, sanitizeFlow(flow));
-      } catch (e) {
-        failed = true;
-        console.warn('Could not save this job for the other party. Check your connection and try again.', e);
-        pendingWrites.set(id, flow);
+    flushing = true;
+    flushTimer = null;
+    try {
+      const api = global.farmezAPI;
+      if (!api || typeof api.saveJobFlow !== 'function') {
+        if (typeof window === 'undefined') {
+          pendingWrites.clear();
+          lastPersistOk = true;
+          return true;
+        }
+        lastPersistOk = false;
+        flushTimer = setTimeout(flushPersist, 400);
+        return false;
       }
+      const batch = [...pendingWrites.entries()];
+      pendingWrites.clear();
+      let failed = false;
+      for (const [id, flow] of batch) {
+        try {
+          await api.saveJobFlow(id, sanitizeFlow(flow));
+        } catch (e) {
+          failed = true;
+          console.warn('Could not save this job for the other party. Check your connection and try again.', e);
+          pendingWrites.set(id, flow);
+        }
+      }
+      lastPersistOk = !failed;
+      if (!failed) {
+        try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
+      } else if (pendingWrites.size) {
+        flushTimer = setTimeout(flushPersist, 800);
+      }
+      return lastPersistOk;
+    } finally {
+      flushing = false;
     }
-    if (!failed) {
-      try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
-    }
+  }
+
+  function whenPersisted() {
+    return new Promise((resolve) => {
+      const started = Date.now();
+      const check = () => {
+        if (!flushTimer && !flushing && pendingWrites.size === 0) {
+          resolve(lastPersistOk);
+          return;
+        }
+        if (Date.now() - started > 12000) {
+          resolve(false);
+          return;
+        }
+        setTimeout(check, 120);
+      };
+      check();
+    });
   }
 
   function save(flows) {
@@ -1485,7 +1521,7 @@
     bankName: 'BDO',
     bankAccountName: 'FarmEZ Inc.',
     bankAccountNumber: '0012 3456 7890',
-    instructions: 'Pay the full amount to FarmEZ using your own GCash, Maya, or bank app. Do not use in-app checkout — copy these details in your external app. After you pay, upload a photo or screenshot of the receipt with the transaction reference.',
+    instructions: 'Demonstration only. These are sample account details, not a live merchant account, and FarmEZ does not charge a card or move money. Pay the full amount outside the app, then upload a photo of the receipt with the transaction reference.',
   };
 
   function settlementDayCount(record) {
@@ -1497,9 +1533,13 @@
 
   function settlementQuote(record) {
     const offer = record?.offer || {};
-    const crew = Array.isArray(record?.deployment?.workerIds)
+    const crewIds = Array.isArray(record?.deployment?.workerIds)
       ? record.deployment.workerIds.filter((id) => id != null && id !== '').length
       : 0;
+    const crewTracks = Array.isArray(record?.deployment?.workerTracks)
+      ? record.deployment.workerTracks.filter((row) => row && (row.workerId || row.name)).length
+      : 0;
+    const crew = crewIds || crewTracks;
     const workers = Math.max(1, crew || Number(offer.availableWorkers) || Number(record?.workersNeeded) || 1);
     const daily = Number(offer.workerDailySalary) || Number(record?.hourlyRate) || Number(record?.dailyRate) || DAILY_RATE_DEFAULT;
     const days = settlementDayCount(record);
@@ -1536,6 +1576,8 @@
 
   function confirmOwnerCompletion(record) {
     if (!record) throw new Error('This job could not be found.');
+    const workerIds = Array.isArray(record.deployment?.workerIds) ? record.deployment.workerIds.filter((id) => id != null && id !== '') : [];
+    const workerTracks = Array.isArray(record.deployment?.workerTracks) ? record.deployment.workerTracks.filter((row) => row && (row.workerId || row.name)) : [];
     const deployed = [
       FLOW.WORKERS_DEPLOYED,
       FLOW.JOB_IN_PROGRESS,
@@ -1544,12 +1586,13 @@
       FLOW.RATED_ARCHIVED,
     ].includes(record.flowStatus)
       || ['deployed', 'in_progress', 'completed'].includes(String(record.deployment?.status || ''))
-      || (Array.isArray(record.deployment?.workerIds) && record.deployment.workerIds.length > 0);
+      || workerIds.length > 0
+      || workerTracks.length > 0;
     if (!deployed) throw new Error('Deploy workers before opening payment.');
     const done = record.flowStatus === FLOW.JOB_COMPLETED || record.flowStatus === FLOW.RATED_ARCHIVED;
     const prior = record.settlement || {};
     const already = !!prior.ownerConfirmedAt;
-    const locked = !!(prior.paidAt || prior.receipt);
+    const locked = !!prior.ownerConfirmedAt;
     record.settlement = {
       ...prior,
       ...(locked ? {} : settlementQuote(record)),
@@ -1557,9 +1600,19 @@
       receipt: prior.receipt || null,
       paidAt: prior.paidAt || '',
       agencyConfirmedAt: prior.agencyConfirmedAt || '',
+      releasedAt: prior.releasedAt || '',
+      gateway: 'none',
+      processed: false,
+      recordType: 'manual_proof',
       status: prior.status && prior.status !== 'awaiting_owner' ? prior.status : 'summary',
       ownerConfirmedAt: prior.ownerConfirmedAt || new Date().toISOString(),
     };
+    if (!record.settlement.transactionRef && record.settlement.status !== 'paid' && record.settlement.status !== 'confirmed' && record.settlement.status !== 'refunded') {
+      const tail = String(record.id || record.jobId || 'JOB').replace(/[^a-z0-9]/gi, '').slice(-6).toUpperCase() || 'JOB';
+      record.settlement.transactionRef = `FEZ-${tail}`;
+      record.settlement.method = record.settlement.method || 'pay_in_person';
+      record.settlement.methodLabel = record.settlement.methodLabel || PAY_METHOD_LABELS.pay_in_person;
+    }
     if (!already) {
       settlementNote(record, done
         ? 'Farm owner confirmed completion. Payment summary generated from the contract.'
@@ -1568,10 +1621,38 @@
     return upsertFlow(record);
   }
 
+  function acknowledgePaymentVisit(record) {
+    const settlement = record?.settlement;
+    if (!settlement?.ownerConfirmedAt) throw new Error('Open the payment summary first.');
+    if (settlement.status === 'paid' || settlement.status === 'confirmed' || settlement.status === 'refunded') return record;
+    if (!settlement.instructionsSeenAt) {
+      settlement.instructionsSeenAt = new Date().toISOString();
+      settlementNote(record, 'Farm owner finished the payment steps. The amount stays pending until the agency verifies it.');
+      return upsertFlow(record);
+    }
+    return record;
+  }
+
+  function paymentAmounts(record) {
+    const settlement = record?.settlement || {};
+    const quote = settlementQuote(record);
+    const wages = Number.isFinite(Number(settlement.wages)) && settlement.ownerConfirmedAt ? Number(settlement.wages) : quote.wages;
+    const fee = Number.isFinite(Number(settlement.fee)) && settlement.ownerConfirmedAt ? Number(settlement.fee) : quote.fee;
+    const total = Number.isFinite(Number(settlement.total)) && settlement.ownerConfirmedAt ? Number(settlement.total) : quote.total;
+    return {
+      wages,
+      fee,
+      feeRate: Number.isFinite(Number(settlement.feeRate)) ? Number(settlement.feeRate) : quote.feeRate,
+      total,
+      agencyNet: wages,
+      platformShare: fee,
+    };
+  }
+
   function recordOwnerPayment(record, payload) {
     const settlement = record?.settlement;
     if (!settlement?.ownerConfirmedAt) throw new Error('Confirm completion before paying.');
-    if (settlement.paidAt || settlement.status === 'paid' || settlement.status === 'confirmed' || settlement.status === 'awaiting_agency') {
+    if (['paid', 'confirmed', 'awaiting_agency', 'refunded'].includes(settlement.status)) {
       throw new Error('This payment was already submitted.');
     }
     let method = String(payload?.method || settlement.method || '').trim();
@@ -1583,37 +1664,104 @@
       throw new Error('Choose how you paid: external transfer or pay at the agency.');
     }
     const transactionRef = String(payload?.transactionRef || '').trim();
-    if (transactionRef.length < 4) throw new Error('Enter the transaction reference number from your receipt.');
+    if (transactionRef.length < 4 || transactionRef.length > 80) throw new Error('Enter the transaction reference number from your receipt.');
     const proofData = String(payload?.proof?.fileData || payload?.fileData || '');
     const proofName = String(payload?.proof?.fileName || payload?.fileName || '').trim();
-    if (!proofData.startsWith('data:') || !proofName) {
-      throw new Error('Upload a photo or screenshot of your payment receipt.');
+    if (!proofData.startsWith('data:image/') || !proofName) {
+      throw new Error('Upload a JPG or PNG photo of your payment receipt.');
     }
-    const quote = settlementQuote(record);
-    settlement.wages = settlement.wages ?? quote.wages;
-    settlement.fee = settlement.fee ?? quote.fee;
-    settlement.feeRate = settlement.feeRate ?? quote.feeRate;
-    settlement.total = settlement.total ?? quote.total;
-    settlement.agencyNet = settlement.wages;
-    settlement.platformShare = settlement.fee;
+    if (proofData.length > 450000) {
+      throw new Error('That receipt photo is too large to save. Use a smaller screenshot.');
+    }
+    const amounts = paymentAmounts(record);
+    settlement.wages = amounts.wages;
+    settlement.fee = amounts.fee;
+    settlement.feeRate = amounts.feeRate;
+    settlement.total = amounts.total;
+    settlement.agencyNet = amounts.agencyNet;
+    settlement.platformShare = amounts.platformShare;
     settlement.method = method;
-    settlement.methodLabel = payload?.methodLabel || PAY_METHOD_LABELS[method] || method;
+    settlement.methodLabel = PAY_METHOD_LABELS[method] || method;
     settlement.transactionRef = transactionRef;
-    settlement.payerName = String(payload?.payerName || settlement.payerName || '').trim();
-    settlement.notes = String(payload?.notes || '').trim();
+    settlement.payerName = String(payload?.payerName || '').trim().slice(0, 80);
+    settlement.notes = String(payload?.notes || '').trim().slice(0, 280);
     settlement.proof = {
-      fileName: proofName,
+      fileName: proofName.slice(0, 120),
       fileData: proofData,
-      mimeType: payload?.proof?.mimeType || payload?.mimeType || '',
+      mimeType: 'image/jpeg',
       uploadedAt: new Date().toISOString(),
     };
     settlement.receipt = null;
+    settlement.release = null;
+    settlement.refund = null;
+    settlement.agencyConfirmedAt = '';
+    settlement.releasedAt = '';
     settlement.paidAt = new Date().toISOString();
+    settlement.gateway = 'none';
+    settlement.processed = false;
+    settlement.recordType = 'manual_proof';
     settlement.status = 'awaiting_agency';
     settlementNote(
       record,
-      `Farm owner submitted proof (${settlement.methodLabel}, ref ${transactionRef}). FarmEZ receives ₱${Number(settlement.total || 0).toLocaleString('en-PH')}; after verify, agency gets ₱${Number(settlement.agencyNet || 0).toLocaleString('en-PH')} and FarmEZ keeps ₱${Number(settlement.platformShare || 0).toLocaleString('en-PH')}.`
+      `Farm owner submitted proof (${settlement.methodLabel}, ref ${transactionRef}). This is a manual record, not a processed payment. Quoted total ₱${Number(settlement.total || 0).toLocaleString('en-PH')}.`
     );
+    return upsertFlow(record);
+  }
+
+  function cancelOwnerPayment(record) {
+    const settlement = record?.settlement;
+    if (!settlement || settlement.status !== 'awaiting_agency' || settlement.agencyConfirmedAt) {
+      throw new Error('Only a proof that is still waiting for the agency can be cancelled.');
+    }
+    const ref = settlement.transactionRef || '';
+    settlement.status = 'cancelled';
+    settlement.paidAt = '';
+    settlement.cancelledAt = new Date().toISOString();
+    settlement.proof = { fileName: '', fileData: '', mimeType: '' };
+    settlement.processed = false;
+    settlement.gateway = 'none';
+    settlementNote(record, `Farm owner cancelled this proof${ref ? ` (ref ${ref})` : ''}. No payment was processed.`);
+    return upsertFlow(record);
+  }
+
+  function rejectOwnerPayment(record, reason) {
+    const settlement = record?.settlement;
+    if (!settlement || settlement.status !== 'awaiting_agency') {
+      throw new Error('The farm owner has not submitted payment proof yet.');
+    }
+    const note = String(reason || '').trim().slice(0, 200);
+    settlement.status = 'rejected';
+    settlement.paidAt = '';
+    settlement.rejectedAt = new Date().toISOString();
+    settlement.rejectionReason = note || 'Proof was not accepted.';
+    settlement.proof = {
+      fileName: settlement.proof?.fileName || '',
+      fileData: '',
+      mimeType: '',
+    };
+    settlement.processed = false;
+    settlement.gateway = 'none';
+    settlementNote(record, `Agency rejected the proof. ${settlement.rejectionReason} No payment was processed.`);
+    return upsertFlow(record);
+  }
+
+  function recordManualRefund(record, note) {
+    const settlement = record?.settlement;
+    if (!settlement || (settlement.status !== 'paid' && settlement.status !== 'confirmed')) {
+      throw new Error('Only a verified ledger record can be marked refunded.');
+    }
+    const at = new Date().toISOString();
+    settlement.status = 'refunded';
+    settlement.refundedAt = at;
+    settlement.processed = false;
+    settlement.gateway = 'none';
+    settlement.refund = {
+      at,
+      by: 'admin',
+      processed: false,
+      note: String(note || 'Manual ledger entry. No payment gateway refund was sent.').slice(0, 240),
+    };
+    settlementNote(record, `Admin recorded a manual refund. ${settlement.refund.note}`);
     return upsertFlow(record);
   }
 
@@ -1658,11 +1806,12 @@
   /** Agency verifies proof once: FarmEZ fee kept, agency net released, receipt issued. */
   function verifyAndReleasePayment(record) {
     const settlement = record?.settlement;
-    if (!settlement || settlement.status !== 'awaiting_agency') {
-      throw new Error('The farm owner has not submitted payment proof yet.');
+    const waiting = settlement && (settlement.status === 'awaiting_agency' || settlement.status === 'summary');
+    if (!waiting || settlement.agencyConfirmedAt) {
+      throw new Error('This payment is not waiting for agency verification.');
     }
-    if (!settlement.proof?.fileData && !settlement.transactionRef) {
-      throw new Error('Payment proof is missing. Ask the farm owner to upload a receipt.');
+    if (!settlement.transactionRef) {
+      throw new Error('Payment reference is missing. Ask the farm owner to open the payment again.');
     }
     const now = new Date().toISOString();
     settlement.agencyNet = settlement.agencyNet ?? settlement.wages;
@@ -1896,10 +2045,15 @@
     updateJobStatus,
     settlementQuote,
     confirmOwnerCompletion,
+    acknowledgePaymentVisit,
     recordOwnerPayment,
+    cancelOwnerPayment,
+    rejectOwnerPayment,
+    recordManualRefund,
     confirmAgencyPayment,
     issueReceipt,
     verifyAndReleasePayment,
+    whenPersisted,
     FARMEZ_PAYMENT_DETAILS,
     SERVICE_FEE_RATE,
     PAY_METHOD_LABELS,

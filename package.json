@@ -1,0 +1,12 @@
+{
+  "name": "farmez-seed",
+  "private": true,
+  "description": "Local FarmEZ seed tool. The static site does not import this package.",
+  "scripts": {
+    "seed:dry": "node scripts/seed-farmez.js --dry-run",
+    "seed:reset": "node scripts/reset-and-seed.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.6.0"
+  }
+}

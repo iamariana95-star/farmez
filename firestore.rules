@@ -95,6 +95,85 @@ service cloud.firestore {
         || (isSignedIn() && !('client_id' in resource.data));
     }
 
+    function hasSettlement(data) {
+      return data.keys().hasAny(['settlement']) && data.settlement is map;
+    }
+
+    function settlementField(data, key) {
+      return hasSettlement(data) && data.settlement.keys().hasAny([key])
+        ? data.settlement[key]
+        : '';
+    }
+
+    function settlementProofOk() {
+      return !hasSettlement(request.resource.data)
+        || !request.resource.data.settlement.keys().hasAny(['proof'])
+        || !(request.resource.data.settlement.proof is map)
+        || !request.resource.data.settlement.proof.keys().hasAny(['fileData'])
+        || (request.resource.data.settlement.proof.fileData is string
+            && request.resource.data.settlement.proof.fileData.size() < 450000);
+    }
+
+    function settlementMoneyLocked() {
+      return settlementField(resource.data, 'total') == ''
+        || (
+          settlementField(request.resource.data, 'total') == settlementField(resource.data, 'total')
+          && settlementField(request.resource.data, 'wages') == settlementField(resource.data, 'wages')
+          && settlementField(request.resource.data, 'fee') == settlementField(resource.data, 'fee')
+        );
+    }
+
+    function noCardFields() {
+      return !request.resource.data.keys().hasAny(['cardNumber', 'card_number', 'cvv', 'cvc', 'pan'])
+        && (
+          !hasSettlement(request.resource.data)
+          || !request.resource.data.settlement.keys().hasAny(['cardNumber', 'card_number', 'cvv', 'cvc', 'pan'])
+        );
+    }
+
+    // Clients can submit or cancel proof. They cannot mark a payment verified, paid, or refunded.
+    function clientSettlementOk() {
+      return noCardFields() && settlementProofOk() && settlementMoneyLocked() && (
+        (
+          settlementField(request.resource.data, 'status') == settlementField(resource.data, 'status')
+          && settlementField(request.resource.data, 'agencyConfirmedAt') == settlementField(resource.data, 'agencyConfirmedAt')
+          && settlementField(request.resource.data, 'releasedAt') == settlementField(resource.data, 'releasedAt')
+        )
+        || (
+          settlementField(request.resource.data, 'status') in ['', 'summary', 'awaiting_agency', 'cancelled', 'rejected']
+          && !(settlementField(resource.data, 'status') in ['paid', 'confirmed', 'refunded'])
+          && settlementField(request.resource.data, 'agencyConfirmedAt') == ''
+          && settlementField(request.resource.data, 'releasedAt') == ''
+        )
+      );
+    }
+
+    // Agencies can verify or reject proof. They cannot change the quoted amount or record a refund.
+    function agencySettlementOk() {
+      return noCardFields() && settlementProofOk() && settlementMoneyLocked() && (
+        (
+          settlementField(request.resource.data, 'status') == settlementField(resource.data, 'status')
+          && settlementField(request.resource.data, 'agencyConfirmedAt') == settlementField(resource.data, 'agencyConfirmedAt')
+          && settlementField(request.resource.data, 'releasedAt') == settlementField(resource.data, 'releasedAt')
+          && (
+            settlementField(request.resource.data, 'status') != 'refunded'
+            || settlementField(resource.data, 'status') == 'refunded'
+          )
+        )
+        || (
+          settlementField(resource.data, 'status') in ['awaiting_agency', 'summary']
+          && settlementField(request.resource.data, 'status') == 'paid'
+          && settlementField(request.resource.data, 'agencyConfirmedAt') is string
+          && settlementField(request.resource.data, 'agencyConfirmedAt').size() > 0
+        )
+        || (
+          settlementField(resource.data, 'status') == 'awaiting_agency'
+          && settlementField(request.resource.data, 'status') == 'rejected'
+          && settlementField(request.resource.data, 'agencyConfirmedAt') == ''
+        )
+      );
+    }
+
     // Contract files stored on a job flow are readable only by that client or the assigned agency.
     match /job_flows/{flowId} {
       allow read: if isAdmin()
@@ -103,13 +182,19 @@ service cloud.firestore {
       allow create: if isSignedIn()
         && request.resource.data.clientId == request.auth.uid
         && request.resource.data.agencyId is string
-        && request.resource.data.id == flowId;
-      allow update: if isAdmin()
+        && request.resource.data.id == flowId
+        && noCardFields()
+        && !request.resource.data.keys().hasAny(['settlement']);
+      allow update: if noCardFields() && (
+        isAdmin()
         || (isSignedIn()
             && request.resource.data.clientId == resource.data.clientId
             && request.resource.data.agencyId == resource.data.agencyId
-            && (resource.data.clientId == request.auth.uid
-                || resource.data.agencyId == request.auth.uid));
+            && (
+              (resource.data.clientId == request.auth.uid && clientSettlementOk())
+              || (resource.data.agencyId == request.auth.uid && agencySettlementOk())
+            ))
+      );
       allow delete: if isAdmin();
     }
 

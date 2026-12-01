@@ -30,6 +30,7 @@
     'agency-complaints': { title: 'Agency — Complaints & Help Tickets', subtitle: '', label: 'Agency', panel: 'Agency-submitted tickets' },
     'client-complaints': { title: 'Client — Complaints & Help Tickets', subtitle: '', label: 'Client', panel: 'Client-submitted tickets' },
     'job-requests': { title: 'Job Request Monitoring', subtitle: '', label: 'Platform', panel: 'All client job requests' },
+    payments: { title: 'Payment records', subtitle: 'Manual proof ledger. FarmEZ does not process card payments or send refunds.', label: 'Platform', panel: 'Payment records' },
     contracts: { title: 'Reports and Analytics', subtitle: '', label: 'Platform', panel: 'Platform reports' },
     reports: { title: 'Reports and Analytics', subtitle: '', label: 'Platform', panel: 'Platform reports' },
     'audit-logs': { title: 'Audit Logs / Activity Logs', subtitle: '', label: 'Platform', panel: 'Activity log' },

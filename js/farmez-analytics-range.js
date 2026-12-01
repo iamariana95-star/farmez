@@ -47,6 +47,7 @@
       from = new Date(today.getFullYear(), 0, 1);
     } else if (p === 'all') {
       from = new Date(2000, 0, 1);
+      to = new Date(2100, 11, 31, 23, 59, 59, 999);
     } else if (p === 'custom') {
       from = fromStr ? startOfDay(new Date(fromStr)) : new Date(2000, 0, 1);
       to = toStr ? endOfDay(new Date(toStr)) : endOfDay(new Date());

@@ -973,7 +973,7 @@
         .help-ticket-btn:hover { background: #145c2c; }
         @media (max-width: 1100px) { .agency-cards-grid, .analytics-grid { grid-template-columns: 1fr; } .messages-layout { grid-template-columns: 1fr; } .two-col-dashboard { grid-template-columns: 1fr; } .help-support-grid { grid-template-columns: 1fr; } }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261125a">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261201c">
     <link rel="stylesheet" href="css/client-job-board.css?v=20261128s">
 </head>
 <body>
@@ -1259,7 +1259,7 @@
             <div class="chart-card" style="padding:0;overflow:hidden;margin-top:20px;">
                 <div style="padding:20px 20px 0 20px;">
                     <h3 style="font-weight:700;color:#0f4b2b;">Payment history</h3>
-                    <p style="font-size:13px;color:#6f9a7c;margin-top:4px;">Pay FarmEZ outside the app (or at the agency), upload proof, then the agency verifies once. FarmEZ keeps its fee and releases wages to the agency.</p>
+                    <p style="font-size:13px;color:#6f9a7c;margin-top:4px;">Pay at your assigned agency and show your payment reference. The amount stays pending until that agency verifies it.</p>
                 </div>
                 <div class="jobs-table-wrap">
                     <table class="jobs-table">
@@ -1623,60 +1623,34 @@
 <div id="settlePayModal" class="modal" role="dialog" aria-labelledby="settleTitle">
     <div class="settle-card">
         <button type="button" class="settle-close" id="settleClose" aria-label="Close"><i class="fas fa-times"></i></button>
+        <p class="settle-brand">FARMEZ</p>
+        <div class="settle-steps" id="settleSteps"></div>
         <div id="settleStep1">
-            <h2 id="settleTitle">Review payment</h2>
-            <p class="settle-sub">You pay FarmEZ the full amount. FarmEZ keeps its fee and releases the rest to the agency after verification.</p>
-            <div class="settle-steps" id="settleSteps1"></div>
+            <h2 id="settleTitle">Review Your Work</h2>
+            <p class="settle-sub">This amount comes from the crew and dates saved on the job.</p>
             <div class="settle-sheet" id="settleReview"></div>
+            <p class="pay-error" id="settlePayError" hidden></p>
             <div class="settle-actions">
-                <button type="button" class="settle-later" id="settleLater">Later</button>
-                <button type="button" class="settle-go" id="settleContinue">Continue <i class="fas fa-arrow-right"></i></button>
+                <button type="button" class="settle-later" id="settleLater">Close</button>
+                <button type="button" class="settle-go" id="settleContinue">Continue</button>
             </div>
         </div>
         <div id="settleStep2" hidden>
-            <h2>Pay &amp; upload proof</h2>
-            <p class="settle-sub" id="settlePayLead">Pay outside FarmEZ, then upload your receipt.</p>
-            <div class="settle-steps" id="settleSteps2"></div>
-            <div id="settleInstructions" class="settle-instructions"></div>
-            <p class="settle-kicker">How did you pay?</p>
-            <div id="settleMethods"></div>
-            <div class="settle-total" id="settleTotal"></div>
-            <div class="settle-proof-fields">
-                <label for="settleTxnRef">Transaction reference number</label>
-                <input type="text" id="settleTxnRef" placeholder="From your GCash / bank / cash receipt" autocomplete="off">
-                <label for="settlePayerName">Payer name (optional)</label>
-                <input type="text" id="settlePayerName" placeholder="Name on the receipt" autocomplete="name">
-                <label class="agreement-file-btn" for="settleProofFile"><i class="fas fa-camera"></i> Upload receipt photo / screenshot</label>
-                <input type="file" id="settleProofFile" class="agreement-file-input" accept=".png,.jpg,.jpeg,.pdf,image/png,image/jpeg,application/pdf">
-                <p id="settleProofFileName" class="agreement-file-name">No file chosen</p>
-                <label for="settlePayNotes">Notes (optional)</label>
-                <textarea id="settlePayNotes" rows="2" placeholder="Any extra detail for the agency"></textarea>
-                <p class="pay-error" id="settlePayError" hidden></p>
-            </div>
+            <h2>Complete Your Payment</h2>
+            <p class="settle-sub">Pay at the agency. Continuing does not mark this as paid.</p>
+            <div class="settle-sheet" id="settleVisit"></div>
             <div class="settle-actions">
-                <button type="button" class="settle-later" id="settleBack"><i class="fas fa-arrow-left"></i> Back</button>
-                <button type="button" class="settle-go" id="settlePay">Submit proof</button>
+                <button type="button" class="settle-later" id="settleBack">Back</button>
+                <button type="button" class="settle-go" id="settlePay">Continue</button>
             </div>
         </div>
         <div id="settleStep3" hidden>
-            <div class="settle-steps settle-steps-done" id="settleSteps3"></div>
-            <div class="settle-hero"><i class="fas fa-check"></i></div>
-            <h2 class="settle-sent">Proof submitted</h2>
+            <div class="settle-hero is-wait" id="settleHero"><i class="fas fa-clock"></i></div>
+            <h2 class="settle-sent" id="settleSentTitle">Waiting for verification</h2>
             <p class="settle-sub settle-center" id="settleSentLead"></p>
             <div class="settle-sheet" id="settleReceipt"></div>
             <div class="settle-actions">
-                <button type="button" class="settle-later" id="settleReceiptBtn">View status</button>
                 <button type="button" class="settle-go" id="settleDone">Done</button>
-            </div>
-        </div>
-        <div id="settleStep4" hidden>
-            <p class="settle-kicker">Invoice</p>
-            <h2>Receipt</h2>
-            <p class="settle-sub" id="settleInvoiceMeta"></p>
-            <div class="settle-sheet" id="settleInvoice"></div>
-            <div class="settle-actions">
-                <button type="button" class="settle-later" id="settleInvoiceBack">Back</button>
-                <button type="button" class="settle-go" id="settleInvoiceDone">Done</button>
             </div>
         </div>
     </div>
@@ -1700,7 +1674,7 @@
                 <p id="payHeroMeta"></p>
             </div>
             <div class="pay-lines" id="payLines"></div>
-            <p class="pay-lead" style="margin:12px 0 8px;">Payment is not charged now. After the job, you pay FarmEZ outside the app and upload proof. FarmEZ keeps its fee and releases wages to the agency.</p>
+            <p class="pay-lead" style="margin:12px 0 8px;">Nothing is charged now. After the job, pay this amount at the agency and show your payment reference. It stays pending until the agency verifies it.</p>
             <h3>Preferred settlement later</h3>
             <div id="payMethodList"></div>
             <p class="pay-error" id="payFieldError" hidden></p>
@@ -1746,16 +1720,16 @@
 <script src="js/farmez-mock-registry.js"></script>
 <script src="js/farmez-notifications.js?v=20261028ax"></script>
 <script src="js/farmez-support-tickets.js"></script>
-<script src="js/job-request-flow.js?v=20261128w"></script>
+<script src="js/job-request-flow.js?v=20261201d"></script>
 <script src="js/posting-validation.js?v=20261128d"></script>
 <script src="js/posting-match-service.js?v=20261128d"></script>
 <script src="js/partnership-service.js?v=20261128d"></script>
-<script src="js/farmez-analytics-range.js"></script>
+<script src="js/farmez-analytics-range.js?v=20261201f"></script>
 <script src="js/farmez-feature-lock.js?v=20261028aq"></script>
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/client-verified-portal.js?v=20261128x"></script>
+<script src="js/client-verified-portal.js?v=20261201f"></script>
     <script src="js/client-verified-dashboard.boot.js?v=20261128w"></script>
 </body>
 </html>

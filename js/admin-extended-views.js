@@ -18,6 +18,8 @@
 
     'job-requests': { title: 'Job Request Monitoring', subtitle: 'Monitor request statuses. Admin may act on platform-policy violations only — not Client–Agency partnership disputes.' },
 
+    payments: { title: 'Payment records', subtitle: 'Manual proof ledger. FarmEZ does not charge cards or send refunds.' },
+
     contracts: { title: 'Partnership status', subtitle: 'Status of client–agency arrangements only. Full contract text is private and is not shown to admin.' },
 
     reports: { title: 'Reports and Analytics', subtitle: 'Descriptive platform KPIs from Firestore — demand, fulfillment, and agency activity.' },
@@ -107,18 +109,193 @@
     }));
   }
 
-  function refreshLiveFlows() {
+  let liveFlowsLoaded = false;
+  let liveFlowsRequest = null;
+
+  function refreshLiveFlows(force) {
     const api = window.farmezAPI;
-    if (!api || typeof api.listJobFlows !== 'function') return;
-    api.listJobFlows({ admin: true }).then((rows) => {
+    if (!api || typeof api.listJobFlows !== 'function') return Promise.resolve(null);
+    if (!force && liveFlowsLoaded) return Promise.resolve(liveFlows);
+    if (!force && liveFlowsRequest) return liveFlowsRequest;
+    const request = api.listJobFlows({ admin: true }).then((rows) => {
       liveFlows = Array.isArray(rows) ? rows : [];
-    }).catch(() => {
-      if (liveFlows == null) liveFlows = [];
+      liveFlowsLoaded = true;
+      return liveFlows;
+    }).catch((err) => {
+      console.warn('Job records could not be loaded.', err);
+      return Promise.reject(err);
+    }).finally(() => {
+      if (liveFlowsRequest === request) liveFlowsRequest = null;
+    });
+    liveFlowsRequest = request;
+    return request;
+  }
+
+  function jobFlowTableHtml() {
+    const jobs = flowJobs();
+    const filtered = P()?.filterRecords(jobs, 'jobReqFilter', (r) => [r.id, r.title, r.client, r.matchedAgency, r.location, r.status, r.skills].join(' ')) || jobs;
+    return filtered.map(jobRowHtml).join('') || '<tr><td colspan="9" class="empty-cell">No requests yet.</td></tr>';
+  }
+
+  function contractFlowTableHtml() {
+    const contracts = flowContracts();
+    const filtered = P()?.filterRecords(contracts, 'contractFilter', (r) =>
+      [r.id, r.client, r.agency, r.job, r.type, r.status, r.uploaded].join(' ')
+    ) || contracts;
+    return filtered.map((c) => {
+      const idx = contracts.findIndex((x) => x.id === c.id);
+      return contractRowHtml(c, idx >= 0 ? idx : 0);
+    }).join('') || '<tr><td colspan="7" class="empty-cell">No agreements yet.</td></tr>';
+  }
+
+  function paintLiveFlowTables() {
+    const jobBody = document.getElementById('jobReqTableBody');
+    if (jobBody) {
+      jobBody.innerHTML = jobFlowTableHtml();
+      bindTerminateButtons();
+    }
+    const contractBody = document.getElementById('contractTableBody');
+    if (contractBody) {
+      contractBody.innerHTML = contractFlowTableHtml();
+      bindContractActions();
+    }
+    const paymentBody = document.getElementById('paymentMonitorBody');
+    if (paymentBody) {
+      paymentBody.innerHTML = paymentMonitorRows();
+      bindPaymentRefunds();
+    }
+  }
+
+  function paymentStatusText(status) {
+    if (status === 'paid' || status === 'confirmed') return 'Verified on ledger';
+    if (status === 'refunded') return 'Refund recorded (manual)';
+    if (status === 'rejected') return 'Proof rejected';
+    if (status === 'cancelled') return 'Proof cancelled';
+    if (status === 'awaiting_agency') return 'Proof submitted';
+    if (status === 'summary') return 'Awaiting proof';
+    return status || '—';
+  }
+
+  function paymentMonitorRows() {
+    const rows = (liveFlows || []).filter((flow) => flow?.settlement?.ownerConfirmedAt);
+    if (!rows.length) return '<tr><td colspan="8" class="empty-cell">No payment records yet.</td></tr>';
+    return rows.map((flow) => {
+      const settlement = flow.settlement || {};
+      const refundable = settlement.status === 'paid' || settlement.status === 'confirmed';
+      return `<tr>
+        <td>${esc(String(settlement.paidAt || settlement.ownerConfirmedAt || '').slice(0, 10) || '—')}</td>
+        <td>${esc(flow.jobTitle || 'Job')}</td>
+        <td>${esc(flow.clientName || '—')}</td>
+        <td>${esc(flow.agencyName || '—')}</td>
+        <td>₱${Number(settlement.total || 0).toLocaleString('en-PH')}</td>
+        <td>${esc(settlement.methodLabel || '—')}</td>
+        <td>${esc(paymentStatusText(settlement.status))}<br><small>${esc(settlement.transactionRef || '')}</small></td>
+        <td>${refundable ? `<button type="button" class="btn btn-secondary btn-small" data-refund-flow="${esc(flow.id)}">Record manual refund</button>` : '—'}</td>
+      </tr>`;
+    }).join('');
+  }
+
+  function bindPaymentRefunds() {
+    document.querySelectorAll('[data-refund-flow]').forEach((btn) => {
+      btn.onclick = () => recordManualRefund(btn.getAttribute('data-refund-flow'));
     });
   }
 
-  refreshLiveFlows();
-  setInterval(refreshLiveFlows, 20000);
+  async function recordManualRefund(flowId) {
+    const flow = (liveFlows || []).find((row) => row.id === flowId);
+    const settlement = flow?.settlement;
+    if (!flow || !settlement || (settlement.status !== 'paid' && settlement.status !== 'confirmed')) {
+      Swal.fire('Not verified', 'Only a verified ledger record can be marked refunded.', 'info');
+      return;
+    }
+    const confirmed = await Swal.fire({
+      title: 'Record a manual refund?',
+      text: 'This does not send money back. It only marks the FarmEZ ledger as refunded.',
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonText: 'Record refund',
+      confirmButtonColor: '#1f7b3e',
+    });
+    if (!confirmed.isConfirmed) return;
+    const at = new Date().toISOString();
+    settlement.status = 'refunded';
+    settlement.refundedAt = at;
+    settlement.processed = false;
+    settlement.gateway = 'none';
+    settlement.refund = {
+      at,
+      by: 'admin',
+      processed: false,
+      note: 'Manual ledger entry. No payment gateway refund was sent.',
+    };
+    if (!Array.isArray(settlement.history)) settlement.history = [];
+    settlement.history.push({ at, note: settlement.refund.note });
+    try {
+      if (!window.farmezAPI?.saveJobFlow) throw new Error('Payment records are not available yet.');
+      await window.farmezAPI.saveJobFlow(flow.id, flow);
+      await refreshLiveFlows(true);
+      paintLiveFlowTables();
+      Swal.fire('Recorded', 'The ledger now shows a manual refund. No money was sent.', 'success');
+    } catch (err) {
+      Swal.fire('Could not save', err.message || 'Try again.', 'error');
+    }
+  }
+
+  function renderPaymentMonitor() {
+    return platformPanel(`
+      <div class="panel-header"><h2 style="margin:0;font-size:1.1rem;color:var(--pine);">Payment records</h2><button type="button" class="btn btn-secondary btn-small" id="jobFlowsRefreshBtn"><i class="fas fa-sync-alt"></i> Refresh</button></div>
+      <p style="margin:0 0 12px;color:#5f7d68;font-size:13px;">These rows are proof records stored in Firestore. FarmEZ does not run a payment gateway, so a verified or refunded status is not a bank transfer.</p>
+      <div class="table-wrap"><table><thead><tr>
+        <th>Date</th><th>Job</th><th>Client</th><th>Agency</th><th>Amount</th><th>Method</th><th>Status</th><th>Admin</th>
+      </tr></thead><tbody id="paymentMonitorBody"><tr><td colspan="8" class="empty-cell">Loading…</td></tr></tbody></table></div>
+    `);
+  }
+
+  function loadLiveFlowsForOpenView(force) {
+    const jobBody = document.getElementById('jobReqTableBody');
+    const contractBody = document.getElementById('contractTableBody');
+    const paymentBody = document.getElementById('paymentMonitorBody');
+    if (!liveFlowsLoaded) {
+      if (jobBody) jobBody.innerHTML = '<tr><td colspan="9" class="empty-cell">Loading…</td></tr>';
+      if (contractBody) contractBody.innerHTML = '<tr><td colspan="7" class="empty-cell">Loading…</td></tr>';
+      if (paymentBody) paymentBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Loading…</td></tr>';
+    }
+    const attempt = (triesLeft) => refreshLiveFlows(!!force).then((rows) => {
+      if (rows == null && triesLeft > 0) {
+        return new Promise((resolve) => setTimeout(resolve, 200)).then(() => attempt(triesLeft - 1));
+      }
+      if (rows == null) {
+        const message = '<tr><td colspan="9" class="empty-cell">Job records are not available yet.</td></tr>';
+        if (jobBody) jobBody.innerHTML = message;
+        if (contractBody) contractBody.innerHTML = '<tr><td colspan="7" class="empty-cell">Job records are not available yet.</td></tr>';
+        if (paymentBody) paymentBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Payment records are not available yet.</td></tr>';
+        return;
+      }
+      paintLiveFlowTables();
+    }).catch(() => {
+      const message = '<tr><td colspan="9" class="empty-cell">Could not load job records. Press Refresh to try again.</td></tr>';
+      if (jobBody && document.body.contains(jobBody)) jobBody.innerHTML = message;
+      if (contractBody && document.body.contains(contractBody)) {
+        contractBody.innerHTML = '<tr><td colspan="7" class="empty-cell">Could not load job records. Press Refresh to try again.</td></tr>';
+      }
+      if (paymentBody && document.body.contains(paymentBody)) {
+        paymentBody.innerHTML = '<tr><td colspan="8" class="empty-cell">Could not load payment records. Press Refresh to try again.</td></tr>';
+      }
+    });
+    return attempt(15);
+  }
+
+  function bindJobFlowsRefresh() {
+    const btn = document.getElementById('jobFlowsRefreshBtn');
+    if (!btn || btn.dataset.bound === '1') return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      btn.disabled = true;
+      loadLiveFlowsForOpenView(true).finally(() => {
+        if (document.body.contains(btn)) btn.disabled = false;
+      });
+    });
+  }
 
 
 
@@ -231,7 +408,7 @@
 
     return platformPanel(`
 
-      <div class="panel-header"><h2 style="margin:0;font-size:1.1rem;color:var(--pine);">All client job requests</h2></div>
+      <div class="panel-header"><h2 style="margin:0;font-size:1.1rem;color:var(--pine);">All client job requests</h2><button type="button" class="btn btn-secondary btn-small" id="jobFlowsRefreshBtn"><i class="fas fa-sync-alt"></i> Refresh</button></div>
 
       ${P()?.filterToolbarHtml({ id: 'jobReqFilter', fields: JOB_FILTER_FIELDS }) || ''}
 
@@ -239,7 +416,7 @@
 
         <th>Job title</th><th>Client</th><th>Category</th><th>Location</th><th>Skills</th><th>Posted</th><th>Matched agency</th><th>Status</th><th>Admin action</th>
 
-      </tr></thead><tbody id="jobReqTableBody">${rows || '<tr><td colspan="9" class="empty-cell">No requests yet.</td></tr>'}</tbody></table></div>
+      </tr></thead><tbody id="jobReqTableBody">${rows || (liveFlows == null ? '<tr><td colspan="9" class="empty-cell">Loading…</td></tr>' : '<tr><td colspan="9" class="empty-cell">No requests yet.</td></tr>')}</tbody></table></div>
 
       `);
 
@@ -292,7 +469,7 @@
 
     return platformPanel(`
 
-      <div class="panel-header"><h2 style="margin:0;font-size:1.1rem;color:var(--pine);">Partnership status (no full contract)</h2></div>
+      <div class="panel-header"><h2 style="margin:0;font-size:1.1rem;color:var(--pine);">Partnership status (no full contract)</h2><button type="button" class="btn btn-secondary btn-small" id="jobFlowsRefreshBtn"><i class="fas fa-sync-alt"></i> Refresh</button></div>
       <p style="font-size:13px;color:#5a7f6a;margin:0 0 12px;">Admin sees status only. Parties end arrangements themselves from Contract Vault.</p>
 
       ${P()?.filterToolbarHtml({ id: 'contractFilter', fields: [{ value: 'all', label: 'All fields' }, { value: 'status', label: 'Status' }, { value: 'registered', label: 'Uploaded date' }] }) || ''}
@@ -1211,6 +1388,8 @@
 
         case 'job-requests': return renderJobRequests();
 
+        case 'payments': return renderPaymentMonitor();
+
         case 'contracts': return renderJobRequests();
 
         case 'reports': return renderReports(users);
@@ -1235,11 +1414,22 @@
 
     afterRender(view) {
 
-      if (view === 'job-requests') bindJobRequestFilter();
+      if (view === 'job-requests') {
+        bindJobRequestFilter();
+        bindJobFlowsRefresh();
+        loadLiveFlowsForOpenView(false);
+      }
+
+      if (view === 'payments') {
+        bindJobFlowsRefresh();
+        loadLiveFlowsForOpenView(true);
+      }
 
       if (view === 'contracts') {
         bindContractFilter();
         bindContractActions();
+        bindJobFlowsRefresh();
+        loadLiveFlowsForOpenView(false);
       }
 
       if (view === 'audit-logs') bindAuditFilter();

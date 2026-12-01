@@ -66,7 +66,7 @@
     dashboardTrend: null,
   };
 
-  const CLOSED_STATUSES = ['Completed', 'Cancelled', 'Declined', 'Draft', 'Terminated by Admin', 'Ended by Client/Agency', 'Ended by Parties'];
+  const CLOSED_STATUSES = ['Completed', 'Job Completed', 'Rated / Archived', 'Cancelled', 'Declined', 'Draft', 'Terminated by Admin', 'Ended by Client/Agency', 'Ended by Parties'];
 
   function flowApi() {
     return window.JobRequestFlow;
@@ -310,7 +310,7 @@
     const list = jobs || [];
     const total = list.length;
     const active = list.filter(isJobActiveOngoing).length;
-    const completed = list.filter((j) => j.status === 'Completed').length;
+    const completed = list.filter((j) => ['Completed', 'Job Completed', 'Rated / Archived'].includes(j.status)).length;
     const workersHired = list.reduce((sum, j) => sum + (Number(j.workersAssigned) || 0), 0);
     return { total, active, completed, workersHired };
   }
@@ -2523,8 +2523,11 @@
   }
 
   function settlementStatusLabel(status) {
-    if (status === 'paid') return 'Verified & released';
-    if (status === 'confirmed') return 'Verified';
+    if (status === 'paid') return 'Verified on ledger';
+    if (status === 'confirmed') return 'Verified on ledger';
+    if (status === 'refunded') return 'Refund recorded (manual)';
+    if (status === 'rejected') return 'Proof rejected';
+    if (status === 'cancelled') return 'Proof cancelled';
     if (status === 'awaiting_agency') return 'Proof submitted — awaiting verify';
     if (status === 'summary') return 'Awaiting your payment';
     return 'Awaiting payment';
@@ -2555,9 +2558,29 @@
   function jobStubForPayment(jobId) {
     const Flow = flowApi();
     const client = getClientInfo();
-    const flow = Flow?.getFlowsForClient(client.id, client.name).find((item) => item.jobId === jobId);
+    const flow = Flow?.getFlowsForClient(client.id, client.name).find((item) => String(item.jobId) === String(jobId));
     if (!flow) return null;
     return { id: flow.jobId, agencyId: flow.agencyId, title: flow.jobTitle, agencyName: flow.agencyName };
+  }
+
+  function settlementFlowForJob(job, flowId) {
+    const Flow = flowApi();
+    if (!Flow) return null;
+    if (flowId) {
+      const named = Flow.getFlowById(flowId);
+      if (named) return named;
+    }
+    if (!job) return null;
+    if (job.agencyId) {
+      const direct = Flow.getFlow(job.id, job.agencyId);
+      if (direct) return direct;
+    }
+    const client = getClientInfo();
+    const matches = Flow.getFlowsForClient(client.id, client.name)
+      .filter((item) => String(item.jobId) === String(job.id));
+    return matches.find((item) => (item.deployment?.workerIds || []).length || (item.deployment?.workerTracks || []).length)
+      || matches[0]
+      || null;
   }
 
   function crewPayButton(flow, job, hasCrew) {
@@ -2567,14 +2590,15 @@
     const status = String(flow.flowStatus || '').toLowerCase();
     const onAJob = hasCrew || tracks > 0 || ids > 0 || /deploy|progress|complete|active|agreement/.test(status);
     if (!onAJob) return '';
-    return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${escapeHtml(job?.id || flow.jobId)}">Payment</button>`;
+    return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${escapeHtml(job?.id || flow.jobId)}" data-flow-id="${escapeHtml(flow.id)}">Payment</button>`;
   }
 
   function settlementActionButton(job) {
-    const Flow = flowApi();
-    const flow = Flow && job?.agencyId ? Flow.getFlow(job.id, job.agencyId) : null;
-    if (!flow || !['job_completed', 'rated_archived'].includes(flow.flowStatus)) return '';
-    return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${job.id}">Payment</button>`;
+    const flow = settlementFlowForJob(job);
+    if (!flow || !['job_completed', 'rated_archived', 'workers_deployed', 'job_in_progress', 'extension_pending'].includes(flow.flowStatus)) return '';
+    const crew = (flow.deployment?.workerIds || []).length || (flow.deployment?.workerTracks || []).length;
+    if (!crew && !['job_completed', 'rated_archived'].includes(flow.flowStatus)) return '';
+    return `<button type="button" class="btn-primary-sm" data-action="confirm-completion" data-job-id="${escapeHtml(job.id)}" data-flow-id="${escapeHtml(flow.id)}">Payment</button>`;
   }
 
   const SETTLE_METHODS = [
@@ -2607,7 +2631,26 @@
       return `<div class="settle-step${done ? ' is-done' : ''}${on ? ' is-on' : ''}"><span class="settle-num">${mark}</span>${label}</div>`;
     };
     const line = (done) => `<span class="settle-line${done ? ' is-done' : ''}"></span>`;
-    return `${item(1, 'Review')}${line(step > 1)}${item(2, 'Pay & proof')}${line(step > 2)}${item(3, 'Done')}`;
+    return `${item(1, 'Review')}${line(step > 1)}${item(2, 'Pay')}${line(step > 2)}${item(3, 'Status')}`;
+  }
+
+  function settlementIsVerified(settlement) {
+    const status = String(settlement?.status || '');
+    return status === 'paid' || status === 'confirmed';
+  }
+
+  function settlementReviewFacts(flow) {
+    const settlement = flow?.settlement || {};
+    const Flow = flowApi();
+    const quote = Flow && typeof Flow.settlementQuote === 'function' ? Flow.settlementQuote(flow) : null;
+    const workers = Number(settlement.workers);
+    const days = Number(settlement.days);
+    const daily = Number(settlement.daily);
+    return {
+      workers: Number.isFinite(workers) && workers > 0 ? workers : (Number(quote?.workers) || 0),
+      days: Number.isFinite(days) && days > 0 ? days : (Number(quote?.days) || 1),
+      daily: Number.isFinite(daily) && daily > 0 ? daily : (Number(quote?.daily) || 0),
+    };
   }
 
   function settlePaymentDetails(flow) {
@@ -2619,7 +2662,7 @@
       bankName: 'BDO',
       bankAccountName: 'FarmEZ Inc.',
       bankAccountNumber: '0012 3456 7890',
-      instructions: 'Pay the full amount to FarmEZ using your own GCash, Maya, or bank app. After you pay, upload a photo or screenshot of the receipt with the transaction reference.',
+      instructions: 'Demonstration only. These are sample account details, not a live merchant account. FarmEZ records your proof and does not charge a card or move money.',
     };
   }
 
@@ -2672,95 +2715,67 @@
     if (!settleDraft) return;
     const step = settleDraft.step;
     const settlement = settleDraft.flow.settlement || {};
-    const method = SETTLE_METHODS.find((item) => item.id === settleDraft.method) || SETTLE_METHODS[0];
-    const agreed = settleMethodFromFlow(settleDraft.flow);
-    const platformShare = settlement.platformShare ?? settlement.fee;
-    const agencyNet = settlement.agencyNet ?? settlement.wages;
+    const verified = settlementIsVerified(settlement);
+    const facts = settlementReviewFacts(settleDraft.flow);
+    const days = facts.days;
+    const dayLabel = days === 1 ? 'day' : 'days';
+    const contact = settleAgencyContact(settleDraft.flow, settleDraft.job);
+    const reference = settlement.transactionRef || '—';
     document.getElementById('settleStep1').hidden = step !== 1;
     document.getElementById('settleStep2').hidden = step !== 2;
     document.getElementById('settleStep3').hidden = step !== 3;
-    const invoiceStep = document.getElementById('settleStep4');
-    if (invoiceStep) invoiceStep.hidden = step !== 4;
-    ['settleSteps1', 'settleSteps2', 'settleSteps3'].forEach((id) => {
-      const node = document.getElementById(id);
-      if (node) node.innerHTML = settleStepsHtml(step);
-    });
+    const steps = document.getElementById('settleSteps');
+    if (steps) steps.innerHTML = settleStepsHtml(step);
     const review = document.getElementById('settleReview');
     if (review && step === 1) {
-      const days = settlement.days === 1 ? 'day' : 'days';
       review.innerHTML = `
+        <div class="settle-due"><span>Total amount due</span><span>${payPeso(settlement.total)}</span></div>
+        <div class="settle-row"><span>Workers who completed the job</span><b>${escapeHtml(facts.workers)}</b></div>
+        <div class="settle-row"><span>Completed work duration</span><b>${escapeHtml(days)} ${dayLabel}</b></div>
+        <div class="settle-row"><span>Daily rate</span><b>${payPeso(facts.daily)}</b></div>
         <div class="settle-jobline"><strong>${escapeHtml(settleDraft.title)}</strong><span class="settle-agency">${escapeHtml(settleDraft.agency)}</span></div>
-        <div class="settle-row"><span>Worker wages<small>${settlement.workers} workers × ${payPeso(settlement.daily)} × ${settlement.days} ${days}</small></span><b>${payPeso(settlement.wages)}</b></div>
-        <div class="settle-row"><span>FarmEZ fee (platform share)</span><b>${payPeso(platformShare)}</b></div>
-        <div class="settle-row"><span>Agency net (after verify)</span><b>${payPeso(agencyNet)}</b></div>
-        <div class="settle-due"><span>Amount due</span><span>${payPeso(settlement.total)}</span></div>
-        <p class="settle-role-line">You pay FarmEZ → FarmEZ keeps fee → Agency receives wages after verify</p>`;
+        <div class="settle-row"><span>Payment status</span><b>${escapeHtml(settlementStatusLabel(settlement.status))}</b></div>`;
     }
-    const lead = document.getElementById('settlePayLead');
-    if (lead) {
-      lead.textContent = method.id === 'pay_in_person'
-        ? `Pay at ${settleDraft.agency}, then upload proof`
-        : 'Pay FarmEZ outside the app, then upload proof';
+    const visit = document.getElementById('settleVisit');
+    if (visit && step === 2) {
+      const place = contact.address || 'Location is not on file yet. Ask the agency in messages.';
+      const who = `${contact.person || settleDraft.agency}${contact.phone ? ` · ${contact.phone}` : ''}`;
+      visit.innerHTML = `
+        <div class="settle-row"><span>Assigned agency</span><b>${escapeHtml(settleDraft.agency)}</b></div>
+        <div class="settle-row"><span>Location</span><b>${escapeHtml(place)}</b></div>
+        <div class="settle-row"><span>Contact</span><b>${escapeHtml(who)}</b></div>
+        ${contact.notes ? `<div class="settle-row"><span>Hours / notes</span><b>${escapeHtml(contact.notes)}</b></div>` : ''}
+        <div class="settle-row"><span>Payment reference</span><b>${escapeHtml(reference)}</b></div>
+        <div class="settle-due"><span>Amount to pay</span><span>${payPeso(settlement.total)}</span></div>
+        <ol class="settle-ol">
+          <li>Visit your assigned agency.</li>
+          <li>Present your payment reference number.</li>
+          <li>Pay the displayed amount.</li>
+          <li>Ask the agency to verify and confirm the payment.</li>
+        </ol>`;
     }
-    const instructions = document.getElementById('settleInstructions');
-    if (instructions && step === 2) {
-      instructions.innerHTML = settleInstructionsHtml(method.id, settleDraft.flow, settleDraft.job);
-    }
-    const methods = document.getElementById('settleMethods');
-    if (methods && step === 2) {
-      methods.innerHTML = SETTLE_METHODS.map((item) => `
-        <button type="button" class="settle-method${item.id === settleDraft.method ? ' is-selected' : ''}" data-settle-method="${item.id}">
-          <span class="settle-mark" style="background:${item.color}">${escapeHtml(item.mark)}</span>
-          <span class="settle-method-copy"><strong>${escapeHtml(item.name)}${item.id === agreed ? '<em class="settle-agreed">Agreed method</em>' : ''}</strong><small>${escapeHtml(item.note)}</small></span>
-          <span class="settle-radio"></span>
-        </button>`).join('');
-    }
-    const total = document.getElementById('settleTotal');
-    if (total) total.innerHTML = `<span>Total to pay</span><strong>${payPeso(settlement.total)}</strong>`;
-    const payBtn = document.getElementById('settlePay');
-    if (payBtn) payBtn.textContent = 'Submit proof';
+    const hero = document.getElementById('settleHero');
+    const sentTitle = document.getElementById('settleSentTitle');
     const sent = document.getElementById('settleSentLead');
+    if (hero) {
+      hero.classList.toggle('is-wait', !verified);
+      hero.classList.toggle('is-done', verified);
+      hero.innerHTML = verified ? '<i class="fas fa-check"></i>' : '<i class="fas fa-clock"></i>';
+    }
+    if (sentTitle) sentTitle.textContent = verified ? "You're All Set!" : 'Waiting for verification';
     if (sent) {
-      sent.textContent = settlement.status === 'paid'
-        ? `Agency verified this payment. Receipt is available below.`
-        : `Proof submitted — waiting for ${settleDraft.agency} to verify & release.`;
+      sent.textContent = verified
+        ? 'The agency verified this payment in FarmEZ.'
+        : settlement.status === 'refunded'
+          ? 'An admin recorded a manual refund. The agency has not verified a new payment.'
+          : `This payment is still pending. ${settleDraft.agency} must verify it before it is complete.`;
     }
     const receipt = document.getElementById('settleReceipt');
     if (receipt && step === 3) {
-      const methodLabel = settlement.methodLabel || method.name;
-      const ref = settlement.transactionRef || '—';
       receipt.innerHTML = `
-        <div class="settle-row"><span>Job</span><b>${escapeHtml(settleDraft.title)}</b></div>
-        <div class="settle-row"><span>Method</span><b>${escapeHtml(methodLabel)}</b></div>
-        <div class="settle-row"><span>Reference</span><b>${escapeHtml(ref)}</b></div>
-        <div class="settle-row"><span>FarmEZ fee</span><b>${payPeso(platformShare)}</b></div>
-        <div class="settle-row"><span>Agency net</span><b>${payPeso(agencyNet)}</b></div>
-        <div class="settle-due"><span>Total</span><span>${payPeso(settlement.total)}</span></div>`;
-    }
-    const receiptBtn = document.getElementById('settleReceiptBtn');
-    if (receiptBtn) {
-      const hasReceipt = !!settlement.receipt;
-      receiptBtn.hidden = !hasReceipt;
-      receiptBtn.textContent = hasReceipt ? 'View receipt' : 'View status';
-    }
-    const invoice = document.getElementById('settleInvoice');
-    if (invoice && step === 4) {
-      const saved = settlement.receipt || {};
-      const client = getClientInfo();
-      const days = settlement.days === 1 ? 'day' : 'days';
-      const meta = document.getElementById('settleInvoiceMeta');
-      if (meta) meta.textContent = `${saved.id || 'Receipt'} · ${formatDate(saved.issuedAt)}`;
-      invoice.innerHTML = `
-        <p class="settle-brand">FARMEZ</p>
-        <div class="settle-jobline"><strong>${escapeHtml(settleDraft.title)}</strong><span class="settle-agency">${escapeHtml(settleDraft.agency)}</span></div>
-        <div class="settle-row"><span>Bill to</span><b>${escapeHtml(client.name || flowClientName(settleDraft.flow))}</b></div>
-        <div class="settle-row"><span>Agency</span><b>${escapeHtml(settleDraft.agency)}</b></div>
-        <div class="settle-row"><span>Method</span><b>${escapeHtml(saved.methodLabel || method.name)}</b></div>
-        <div class="settle-row"><span>Transaction ref</span><b>${escapeHtml(saved.transactionRef || settlement.transactionRef || '—')}</b></div>
-        <div class="settle-row"><span>Worker wages<small>${settlement.workers} workers × ${payPeso(settlement.daily)} × ${settlement.days} ${days}</small></span><b>${payPeso(saved.wages ?? settlement.wages)}</b></div>
-        <div class="settle-row"><span>FarmEZ fee</span><b>${payPeso(saved.platformShare ?? platformShare)}</b></div>
-        <div class="settle-row"><span>Agency net</span><b>${payPeso(saved.agencyNet ?? agencyNet)}</b></div>
-        <div class="settle-due"><span>Total paid</span><span>${payPeso(saved.total ?? settlement.total)}</span></div>`;
+        <div class="settle-row"><span>Transaction reference</span><b>${escapeHtml(reference)}</b></div>
+        <div class="settle-row"><span>${verified ? 'Verified amount' : 'Amount due'}</span><b>${payPeso(verified ? (settlement.receipt?.total ?? settlement.total) : settlement.total)}</b></div>
+        <div class="settle-row"><span>Payment status</span><b>${escapeHtml(verified ? 'Verified by agency' : settlementStatusLabel(settlement.status))}</b></div>`;
     }
   }
 
@@ -2768,111 +2783,172 @@
     return flow?.clientName || 'Farm owner';
   }
 
-  function openSettlement(job) {
+  function showSettlementModal() {
+    const modal = document.getElementById('settlePayModal');
+    if (!modal) return;
+    modal.style.zIndex = '3600';
+    modal.style.display = 'flex';
+  }
+
+  async function openSettlement(job, flowId) {
     const Flow = flowApi();
-    const flow = Flow && job?.agencyId ? Flow.getFlow(job.id, job.agencyId) : null;
-    if (!Flow || !flow) return Swal.fire('No job', 'This job is not with an agency yet.', 'info');
+    const flow = settlementFlowForJob(job, flowId);
+    if (!Flow || !flow) {
+      Swal.fire('No job', 'This job is not with an agency yet.', 'info');
+      return;
+    }
     try {
       Flow.confirmOwnerCompletion(flow);
     } catch (err) {
-      return Swal.fire('Not ready', err.message || 'Deploy workers before opening payment.', 'info');
+      Swal.fire('Not ready', err.message || 'Deploy workers before opening payment.', 'info');
+      return;
     }
     const status = String(flow.settlement?.status || '');
     let step = 1;
-    if (status === 'awaiting_agency' || status === 'paid' || status === 'confirmed' || flow.settlement?.paidAt) {
-      step = (status === 'paid' || status === 'confirmed') && flow.settlement?.receipt ? 4 : 3;
-    }
+    if (settlementIsVerified(flow.settlement) || flow.settlement?.instructionsSeenAt || status === 'refunded' || status === 'awaiting_agency') step = 3;
+    const linkedJob = job || { id: flow.jobId, agencyId: flow.agencyId, title: flow.jobTitle, agencyName: flow.agencyName };
     settleDraft = {
       flow,
-      job,
-      title: flow.jobTitle || job.title || 'Job',
-      agency: flow.agencyName || job.agencyName || 'the agency',
-      method: settleMethodFromFlow(flow) || 'external_transfer',
+      job: linkedJob,
+      title: flow.jobTitle || linkedJob.title || 'Job',
+      agency: flow.agencyName || linkedJob.agencyName || 'the agency',
+      method: settleMethodFromFlow(flow) || 'pay_in_person',
       step,
     };
     showSettlePayError('');
-    const proofName = document.getElementById('settleProofFileName');
-    if (proofName && step === 1) proofName.textContent = 'No file chosen';
-    const proofFile = document.getElementById('settleProofFile');
-    if (proofFile && step === 1) proofFile.value = '';
-    renderSettlement();
-    const modal = document.getElementById('settlePayModal');
-    if (modal) modal.style.display = 'flex';
+    try {
+      renderSettlement();
+    } catch (err) {
+      Swal.fire('Payment', err.message || 'Could not open the payment summary.', 'error');
+      return;
+    }
+    showSettlementModal();
+    const saved = await Flow.whenPersisted?.();
+    if (saved === false && settleDraft?.flow?.id === flow.id) {
+      showSettlePayError('This summary is open here. It is still syncing, so the agency may not see the reference yet.');
+    }
+  }
+
+  let settleSubmitting = false;
+
+  function compressReceiptImage(file) {
+    if (!file) return Promise.reject(new Error('Upload a JPG or PNG photo of your payment receipt.'));
+    const typeOk = /^image\/(png|jpeg|jpg|webp)$/i.test(file.type || '') || /\.(png|jpe?g|webp)$/i.test(file.name || '');
+    if (!typeOk) return Promise.reject(new Error('Upload a JPG or PNG photo of the receipt. PDF files are not accepted.'));
+    if (file.size > 8 * 1024 * 1024) return Promise.reject(new Error('That photo is too large.'));
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read that file.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const maxSide = 960;
+          const scale = Math.min(1, maxSide / Math.max(img.width || 1, img.height || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Could not prepare that photo.'));
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const data = canvas.toDataURL('image/jpeg', 0.62);
+          if (!data.startsWith('data:image/') || data.length > 450000) {
+            reject(new Error('That photo is still too large after compression. Try a smaller screenshot.'));
+            return;
+          }
+          const base = String(file.name || 'receipt').replace(/\.[^.]+$/, '') || 'receipt';
+          resolve({ fileName: `${base}.jpg`, fileData: data, mimeType: 'image/jpeg' });
+        };
+        img.onerror = () => reject(new Error('Could not read that image.'));
+        img.src = String(reader.result || '');
+      };
+      reader.readAsDataURL(file);
+    });
   }
 
   async function submitSettlementPayment() {
-    if (!settleDraft?.flow) return;
+    if (!settleDraft?.flow || settleSubmitting) return;
     const Flow = flowApi();
     const method = SETTLE_METHODS.find((item) => item.id === settleDraft.method) || SETTLE_METHODS[0];
     const transactionRef = document.getElementById('settleTxnRef')?.value.trim() || '';
     const payerName = document.getElementById('settlePayerName')?.value.trim() || '';
     const notes = document.getElementById('settlePayNotes')?.value.trim() || '';
     const file = document.getElementById('settleProofFile')?.files?.[0];
+    const payBtn = document.getElementById('settlePay');
     showSettlePayError('');
     if (transactionRef.length < 4) {
       showSettlePayError('Enter the transaction reference number from your receipt.');
       return;
     }
     if (!file) {
-      showSettlePayError('Upload a photo or screenshot of your payment receipt.');
+      showSettlePayError('Upload a JPG or PNG photo of your payment receipt.');
       return;
     }
-    let proof;
+    settleSubmitting = true;
+    if (payBtn) payBtn.disabled = true;
+    const snapshot = JSON.parse(JSON.stringify(settleDraft.flow.settlement || null));
     try {
-      proof = await readContractFile(file);
-    } catch (err) {
-      showSettlePayError(err.message || 'Could not read that file.');
-      return;
-    }
-    try {
+      const proof = await compressReceiptImage(file);
       Flow.recordOwnerPayment(settleDraft.flow, {
         method: method.id,
-        methodLabel: method.name,
         transactionRef,
         payerName,
         notes,
-        proof: {
-          fileName: proof.fileName,
-          fileData: proof.fileData,
-          mimeType: proof.mimeType,
-        },
+        proof,
       });
+      const saved = await Flow.whenPersisted?.();
+      if (saved === false) throw new Error('Could not save this proof. Check your connection and try again.');
+      settleDraft.step = 3;
+      renderSettlement();
+      syncJobsFromFlow();
+      persistAll();
+      renderAll();
+      addActivity(`Submitted payment proof for "${settleDraft.title}"`, 'fa-receipt');
+      const N = notifyApi();
+      const agencyId = settleDraft.flow.agencyId || settleDraft.job?.agencyId;
+      if (N && agencyId) {
+        N.notifyJob(
+          'agency',
+          agencyId,
+          'Payment proof submitted',
+          `${getClientInfo().name} submitted payment proof for "${settleDraft.title}". This is a manual record, not a processed payment.`,
+          settleDraft.job?.id || settleDraft.flow.jobId
+        );
+      }
     } catch (err) {
+      if (snapshot && settleDraft.flow) {
+        settleDraft.flow.settlement = snapshot;
+        Flow?.upsertFlow?.(settleDraft.flow);
+      }
       showSettlePayError(err.message || 'Could not submit proof.');
-      return;
-    }
-    settleDraft.step = 3;
-    renderSettlement();
-    syncJobsFromFlow();
-    persistAll();
-    renderAll();
-    addActivity(`Submitted payment proof for "${settleDraft.title}"`, 'fa-receipt');
-    const N = notifyApi();
-    const agencyId = settleDraft.flow.agencyId || settleDraft.job?.agencyId;
-    if (N && agencyId) {
-      N.notifyJob(
-        'agency',
-        agencyId,
-        'Payment proof submitted',
-        `${getClientInfo().name} submitted payment proof for "${settleDraft.title}". Verify to release wages.`,
-        settleDraft.job?.id || settleDraft.flow.jobId
-      );
+    } finally {
+      settleSubmitting = false;
+      if (payBtn) payBtn.disabled = false;
     }
   }
 
-  function revertPreviewPayment() {
-    const flag = 'farmez_revert_payment_ui_20261110x';
-    try {
-      if (localStorage.getItem(flag)) return;
-    } catch (e) { return; }
+  async function cancelSettlementProof() {
+    if (!settleDraft?.flow || settleSubmitting) return;
     const Flow = flowApi();
-    if (!Flow?.load || !Flow.upsertFlow) return;
-    (Flow.load() || []).forEach((flow) => {
-      if (!flow?.settlement) return;
-      delete flow.settlement;
-      Flow.upsertFlow(flow);
-    });
-    try { localStorage.setItem(flag, '1'); } catch (e) { /* ignore */ }
+    const snapshot = JSON.parse(JSON.stringify(settleDraft.flow.settlement || null));
+    try {
+      Flow.cancelOwnerPayment(settleDraft.flow);
+      const saved = await Flow.whenPersisted?.();
+      if (saved === false) throw new Error('Could not cancel this proof. Check your connection and try again.');
+      settleDraft.step = 1;
+      renderSettlement();
+      syncJobsFromFlow();
+      renderAll();
+      showSettlePayError('');
+    } catch (err) {
+      if (snapshot && settleDraft.flow) {
+        settleDraft.flow.settlement = snapshot;
+        Flow?.upsertFlow?.(settleDraft.flow);
+      }
+      Swal.fire('Could not cancel', err.message || 'Try again.', 'warning');
+    }
   }
 
   function renderDashboardContractsPreview() {
@@ -3580,13 +3656,17 @@
     }
 
     const fallbackSites = sites.length ? sites : normalizeFarmSites(job || flow || {});
+    const crewCount = Array.isArray(dep.workerIds)
+      ? dep.workerIds.filter((id) => id != null && id !== '').length
+      : (Number(dep.workersAssigned) || 0);
+    const finished = ['job_completed', 'rated_archived'].includes(String(flow?.flowStatus || ''));
     return fallbackSites.map((site, index) => ({
       id: site.id || `farm-${index + 1}`,
       name: site.name || `Farm ${index + 1}`,
       location: site.location || '',
-      needed: Math.max(0, Number(site.workersNeeded) || 0),
-      assigned: 0,
-      avgProgress: 0,
+      needed: Math.max(Number(site.workersNeeded) || 0, crewCount),
+      assigned: crewCount,
+      avgProgress: finished && crewCount ? 100 : 0,
       workers: [],
     }));
   }
@@ -6367,7 +6447,17 @@
       renderSettlement();
     });
     document.getElementById('settlePay')?.addEventListener('click', () => {
-      submitSettlementPayment();
+      if (!settleDraft?.flow) return;
+      try {
+        flowApi()?.acknowledgePaymentVisit?.(settleDraft.flow);
+      } catch (err) {
+        showSettlePayError(err.message || 'Could not save this step.');
+      }
+      settleDraft.step = 3;
+      renderSettlement();
+    });
+    document.getElementById('settleCancelProof')?.addEventListener('click', () => {
+      cancelSettlementProof();
     });
     document.getElementById('settleProofFile')?.addEventListener('change', (e) => {
       const name = document.getElementById('settleProofFileName');
@@ -6646,9 +6736,9 @@
         closeCompareAgencies();
         submitRequestToAgency(agencyId);
       }
-      if (action === 'confirm-completion' && jobId) {
-        const settleJob = state.jobs.find((j) => j.id === jobId) || jobStubForPayment(jobId);
-        if (settleJob) openSettlement(settleJob);
+      if (action === 'confirm-completion' && (jobId || btn.dataset.flowId)) {
+        const settleJob = state.jobs.find((j) => String(j.id) === String(jobId)) || jobStubForPayment(jobId);
+        openSettlement(settleJob || { id: jobId }, btn.dataset.flowId);
         return;
       }
       if (action === 'confirm-offer' && jobId) {
@@ -6914,6 +7004,13 @@
         window.addEventListener('farmez:job-flows', () => {
           syncJobsFromFlow();
           renderAll();
+          if (!settleDraft) return;
+          const modal = document.getElementById('settlePayModal');
+          if (!modal || modal.style.display === 'none') return;
+          const Flow = flowApi();
+          const fresh = Flow?.getFlow?.(settleDraft.job?.id, settleDraft.flow?.agencyId) || Flow?.getFlowById?.(settleDraft.flow?.id);
+          if (fresh) settleDraft.flow = fresh;
+          renderSettlement();
         });
         const refreshCrewFromAgency = () => {
           if (document.getElementById('crewView')?.style.display !== 'block') return;
@@ -6939,7 +7036,6 @@
         syncAdminJobOverrides();
         renderSkillTags();
         bindGlobalActions();
-        revertPreviewPayment();
         window.FarmEZSupportTickets?.mountHelpTicketSection('clientHelpTicketMount', 'client');
         renderAll();
         window.clientPortalRefresh = async () => {

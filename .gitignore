@@ -11,3 +11,15 @@ debug-*.log
 
 # Editor
 .cursor/
+
+# Local seed tool dependencies
+node_modules/
+
+# Seed credentials and exports. Never commit these.
+.env
+.env.*
+!.env.example
+scripts/backups/
+*serviceAccount*.json
+*service-account*.json
+*-firebase-adminsdk-*.json

@@ -1676,7 +1676,7 @@
     if (notes) {
       const pay = flow?.settlement;
       const payLine = pay?.ownerConfirmedAt
-        ? `<p style="margin-top:8px;"><strong>Payment summary:</strong> ₱${Number(pay.total || 0).toLocaleString('en-PH')} · ${escapeHtml(pay.methodLabel || 'method not chosen')} · ${escapeHtml(pay.receipt?.id ? `Receipt ${pay.receipt.id}` : (pay.status === 'awaiting_agency' ? 'Waiting for you to confirm' : (pay.status === 'confirmed' ? 'Confirmed — generate the receipt' : (pay.status === 'paid' ? 'Paid' : 'Waiting for the farm owner to pay'))))}</p>`
+        ? `<p style="margin-top:8px;"><strong>Payment summary:</strong> ₱${Number(pay.total || 0).toLocaleString('en-PH')} · ${escapeHtml(pay.methodLabel || 'Pay at the agency')} · ${escapeHtml(paymentStatusLabel(pay))}${pay.transactionRef ? ` · Ref ${escapeHtml(pay.transactionRef)}` : ''}</p>`
         : '';
       notes.innerHTML = `${r.notes ? `<strong>Client notes:</strong> ${escapeHtml(r.notes)}` : ''}${payLine}`;
     }
@@ -1719,7 +1719,12 @@
     if (isExtPending) actionHtml += btn('confirm-extension', 'Confirm Extension', 'btn-accept') + btn('decline-extension', 'Decline Extension');
     if (isCompleted) actionHtml += btn('archive-request', 'Archive Record');
     const payStatus = flow?.settlement?.status;
-    if (isCompleted && payStatus === 'awaiting_agency') actionHtml += btn('confirm-payment', 'Verify & release payment', 'btn-accept');
+    const clientFinishedSteps = payStatus === 'awaiting_agency' || !!flow?.settlement?.instructionsSeenAt;
+    const canVerifyPay = flow?.settlement?.ownerConfirmedAt
+      && !flow.settlement.agencyConfirmedAt
+      && flow.settlement.transactionRef
+      && clientFinishedSteps;
+    if (canVerifyPay) actionHtml += btn('confirm-payment', 'Verify & release payment', 'btn-accept');
     if (isCompleted && flow?.settlement?.receipt) actionHtml += btn('view-receipt', 'Receipt');
     const canEnd = Flow?.canTerminateArrangement?.(flow);
     if (canEnd) actionHtml += btn('end-arrangement', 'End Arrangement');
@@ -3576,11 +3581,14 @@
     renderPaymentHistory();
   }
 
-  function paymentStatusLabel(status) {
-    if (status === 'paid') return 'Verified & released';
-    if (status === 'confirmed') return 'Verified';
-    if (status === 'awaiting_agency') return 'Proof submitted — verify';
-    if (status === 'summary') return 'Awaiting client payment';
+  function paymentStatusLabel(settlement) {
+    const status = typeof settlement === 'string' ? settlement : settlement?.status;
+    if (status === 'paid' || status === 'confirmed') return 'Verified by agency';
+    if (status === 'refunded') return 'Refund recorded (manual)';
+    if (status === 'rejected') return 'Verification rejected';
+    if (status === 'cancelled') return 'Payment cancelled';
+    if (status === 'awaiting_agency' || settlement?.instructionsSeenAt) return 'Waiting for your verification';
+    if (status === 'summary') return 'Client is still reviewing';
     return 'Awaiting farm owner';
   }
 
@@ -3599,9 +3607,9 @@
           <td>${escapeHtml(flow.clientName || 'Client')}</td>
           <td>₱${Number(settlement.total || 0).toLocaleString('en-PH')}</td>
           <td>₱${Number(agencyNet).toLocaleString('en-PH')}</td>
-          <td>${escapeHtml(settlement.methodLabel || '—')}</td>
-          <td><span class="status-badge">${escapeHtml(paymentStatusLabel(settlement.status))}</span></td>
-          <td>${escapeHtml(settlement.receipt?.id || '—')}</td>
+          <td>${escapeHtml(settlement.methodLabel || '—')}${settlement.transactionRef ? `<br><span style="color:#5f7366;">${escapeHtml(settlement.transactionRef)}</span>` : ''}</td>
+          <td><span class="status-badge">${escapeHtml(paymentStatusLabel(settlement))}</span></td>
+          <td>${escapeHtml(settlement.receipt?.id || settlement.transactionRef || '—')}</td>
         </tr>`;
       }).join('')
       : '<tr><td colspan="8" class="empty-cell">No payment transactions yet.</td></tr>';
@@ -3633,8 +3641,11 @@
     const flow = resolveRequestFlow(flowId, true);
     if (!flow || !Flow) return Swal.fire('Error', 'Could not find this request.', 'warning');
     const settlement = flow.settlement;
-    if (!settlement || settlement.status !== 'awaiting_agency') {
-      return Swal.fire('Not ready', 'The farm owner has not submitted payment proof yet.', 'info');
+    if (!settlement || settlement.agencyConfirmedAt || (settlement.status !== 'awaiting_agency' && settlement.status !== 'summary')) {
+      return Swal.fire('Not ready', 'This payment is not waiting for verification.', 'info');
+    }
+    if (!settlement.transactionRef || (settlement.status === 'summary' && !settlement.instructionsSeenAt)) {
+      return Swal.fire('Not ready', 'The farm owner has not finished the payment steps yet.', 'info');
     }
     const agencyNet = settlement.agencyNet ?? settlement.wages ?? 0;
     const platformShare = settlement.platformShare ?? settlement.fee ?? 0;
@@ -3647,37 +3658,53 @@
       title: 'Verify & release payment',
       html: `<div style="text-align:left;font-size:14px;line-height:1.6;">
         <p><strong>${escapeHtml(flow.jobTitle || 'Job')}</strong> · ${escapeHtml(flow.clientName || 'Client')}</p>
-        <p style="margin:8px 0 0;">Client paid <strong>₱${Number(settlement.total || 0).toLocaleString('en-PH')}</strong> to FarmEZ (${escapeHtml(settlement.methodLabel || '—')})</p>
+        <p style="margin:8px 0 0;">Amount due <strong>₱${Number(settlement.total || 0).toLocaleString('en-PH')}</strong> (${escapeHtml(settlement.methodLabel || 'Pay at the agency')})</p>
         <p style="margin:0;">Reference: <strong>${escapeHtml(settlement.transactionRef || '—')}</strong></p>
         ${settlement.payerName ? `<p style="margin:0;">Payer: ${escapeHtml(settlement.payerName)}</p>` : ''}
         ${settlement.notes ? `<p style="margin:0;">Notes: ${escapeHtml(settlement.notes)}</p>` : ''}
         ${proof}
         <hr style="border:none;border-top:1px solid #e8f0e4;margin:12px 0;">
         <p style="margin:0;"><strong>Who does what</strong></p>
-        <p style="margin:4px 0 0;font-size:13px;">• Client: paid outside the app and uploaded proof<br>
-        • You (agency): verify this proof once<br>
-        • FarmEZ: keeps ₱${Number(platformShare).toLocaleString('en-PH')} fee<br>
-        • You receive: ₱${Number(agencyNet).toLocaleString('en-PH')} wages released</p>
+        <p style="margin:4px 0 0;font-size:13px;">• Client: pays this amount at your office and shows the reference<br>
+        • You (agency): verify only after you receive the payment<br>
+        • FarmEZ does not transfer the money. The ledger keeps ₱${Number(platformShare).toLocaleString('en-PH')} as the fee and ₱${Number(agencyNet).toLocaleString('en-PH')} as your share.</p>
       </div>`,
       showCancelButton: true,
+      showDenyButton: true,
+      denyButtonText: 'Reject proof',
       confirmButtonText: 'Verify & release',
       confirmButtonColor: '#1f7b3e',
       width: 480,
-    }).then((res) => {
-      if (!res.isConfirmed) return;
+    }).then(async (res) => {
+      if (!res.isConfirmed && !res.isDenied) return;
+      const snapshot = JSON.parse(JSON.stringify(flow.settlement || null));
       try {
-        if (typeof Flow.verifyAndReleasePayment === 'function') Flow.verifyAndReleasePayment(flow);
-        else {
+        if (res.isDenied) {
+          if (typeof Flow.rejectOwnerPayment !== 'function') throw new Error('Reject is not available.');
+          Flow.rejectOwnerPayment(flow, 'Proof was not accepted.');
+        } else if (typeof Flow.verifyAndReleasePayment === 'function') {
+          Flow.verifyAndReleasePayment(flow);
+        } else {
           Flow.confirmAgencyPayment(flow);
           Flow.issueReceipt(flow);
         }
+        const saved = await Flow.whenPersisted?.();
+        if (saved === false) throw new Error('Could not save this update. Check your connection and try again.');
         syncRequestsFromFlow();
         persistAll();
         renderAll();
         if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
-        Swal.fire({ title: 'Payment released', html: receiptHtml(flow), confirmButtonColor: '#1f7b3e' });
+        if (res.isDenied) {
+          Swal.fire('Proof rejected', 'The farm owner can submit a new receipt. No payment was processed.', 'info');
+          return;
+        }
+        Swal.fire({ title: 'Recorded on the ledger', html: receiptHtml(flow) + '<p style="margin-top:8px;font-size:13px;">This verification does not send money.</p>', confirmButtonColor: '#1f7b3e' });
       } catch (err) {
-        Swal.fire('Could not verify', err.message || 'Try again.', 'warning');
+        if (snapshot) {
+          flow.settlement = snapshot;
+          Flow.upsertFlow?.(flow);
+        }
+        Swal.fire('Could not update', err.message || 'Try again.', 'warning');
       }
     });
   }
