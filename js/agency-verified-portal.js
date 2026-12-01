@@ -1972,7 +1972,7 @@
       const note = monitorNote(item.worker, item.track);
       return `<div class="job-progress-worker">
         <div><strong>${escapeHtml(name)}</strong>${workPill(item.stateLabel)}${item.reason ? `<span class="work-note">${escapeHtml(item.reason)}</span>` : ''}${note && note !== item.reason ? `<span class="work-note">${escapeHtml(note)}</span>` : ''}</div>
-        <div class="attendance-row"><span>Today</span>${attendanceSwitch(item.id, shownAttendance(item.worker, item.track, item.stateLabel), name)}</div>
+        ${attendanceReadonly(item.worker, item.track, item.stateLabel)}
         ${sick}
       </div>`;
     }).join('') || '<p class="match-worker-empty">No workers are on this job yet.</p>';
@@ -1993,7 +1993,7 @@
         <div><dt>Date</dt><dd>${escapeHtml(formatDate(record.startDate || record.dateNeeded))} – ${escapeHtml(formatDate(record.endDate) || '—')}</dd></div>
         <div><dt>Time</dt><dd>${escapeHtml(formatClock(record.startTime) || '—')} – ${escapeHtml(formatClock(record.endTime) || '—')}</dd></div>
       </dl>
-      <p class="match-crew-note">Workers deployed: ${escapeHtml(names)}. ${done ? 'This job is completed.' : 'Work status follows the job. Set today’s attendance for each worker.'}</p>
+      <p class="match-crew-note">Workers deployed: ${escapeHtml(names)}. ${done ? 'This job is completed.' : 'Work status follows the job. Today’s attendance is marked by the client and shown here as view-only.'}</p>
       ${rows}
       ${dateControls}
       ${state.workerPickMode === 'add' ? addWorkerPickerHtml(flow) : ''}
@@ -2747,11 +2747,8 @@
       || attendanceFromLog(dailyLogForWorker(worker), today);
   }
 
-  function shownAttendance(worker, track, status) {
-    const saved = storedAttendance(worker, track);
-    if (saved) return saved;
-    if (status === 'Deployed' || status === 'In progress') return 'present';
-    return '';
+  function shownAttendance(worker, track) {
+    return storedAttendance(worker, track) || '';
   }
 
   function workPill(label) {
@@ -2759,10 +2756,16 @@
     return `<span class="work-pill work-pill-${key}">${escapeHtml(label)}</span>`;
   }
 
-  function attendanceSwitch(workerId, mark, name) {
-    const id = escapeHtml(workerId);
-    const who = escapeHtml(name || 'this worker');
-    return `<div class="attendance-switch" role="group" aria-label="Today's attendance for ${who}">${['present', 'absent', 'late'].map((value) => `<button type="button" class="attendance-choice${mark === value ? ' is-on' : ''}" data-action="set-attendance" data-id="${id}" data-mark="${value}">${attendanceLabel(value)}</button>`).join('')}</div>`;
+  function attendancePill(mark) {
+    if (!mark) return '<span class="work-note">Not marked</span>';
+    return `<span class="work-pill attend-${mark}">${escapeHtml(attendanceLabel(mark))}</span>`;
+  }
+
+  function attendanceReadonly(worker, track, status) {
+    const onJob = !!status && status !== 'Inactive';
+    if (!onJob) return '<p class="harvest-cap">Attendance appears after this worker is deployed.</p>';
+    const mark = shownAttendance(worker, track);
+    return `<div class="attendance-row"><span>Today</span>${attendancePill(mark)}</div><p class="work-note">Marked by the client on Assigned Workers.</p>`;
   }
 
   function monitorNote(worker, track) {
@@ -2777,13 +2780,9 @@
     const named = workMonitorStatus(worker, flow, track);
     const label = named || workerStatusBucket(worker);
     const note = monitorNote(worker, track);
-    const showAttendance = !!named && (!!flow || !!worker?.deployment || named !== 'Inactive');
-    const attendance = showAttendance
-      ? `<div class="attendance-row"><span>Today</span>${attendanceSwitch(worker.id, shownAttendance(worker, track, named), worker.fullName)}</div>`
-      : '<p class="harvest-cap">Not on a job. Today’s attendance is set once this worker is on a request.</p>';
     return `<div class="work-monitor">
       <div class="work-monitor-head"><span>Work status</span>${workPill(label)}</div>
-      ${attendance}
+      ${attendanceReadonly(worker, track, named)}
       ${note ? `<p class="work-note">${escapeHtml(note)}</p>` : ''}
     </div>`;
   }
@@ -2819,38 +2818,66 @@
     document.querySelectorAll('[data-deploy-count="completed"]').forEach((el) => { el.textContent = String(counts.completed); });
   }
 
-  function setTodayAttendance(workerId, mark) {
-    const worker = findWorkerById(workerId);
-    const normalized = normalizeAttendance(mark);
-    if (!worker || !normalized) return;
+  function setTodayAttendance() {
+    Swal.fire({
+      icon: 'info',
+      title: 'Client marks attendance',
+      text: 'Attendance is marked by the client on Assigned Workers. Open Worker Management → Today’s attendance to view it.',
+      confirmButtonColor: '#1f7b3e',
+    });
+  }
+
+  function collectTodayAttendanceRows() {
+    const Flow = flowApi();
     const today = localDateKey();
-    const stamp = { date: today, mark: normalized };
-    worker.workAttendance = stamp;
-    const flow = worker.deployment?.flowId ? resolveRequestFlow(worker.deployment.flowId, true) : null;
-    const existing = workerTrack(worker, flow);
-    const entry = {
-      date: today,
-      attendance: normalized,
-      place: existing?.place || worker.deployment?.place || '',
-      note: existing?.note || worker.deployment?.fieldNote || '',
-      at: new Date().toISOString(),
-    };
-    if (worker.deployment) {
-      worker.deployment.attendance = stamp;
-      worker.deployment.dailyLog = upsertDailyLog(worker.deployment.dailyLog, entry);
-    }
-    if (flow?.deployment) {
+    const flows = Flow?.getFlowsForAgency ? Flow.getFlowsForAgency(getAgencyDisplayName(), getAgencyId()) : [];
+    const rows = [];
+    (flows || []).forEach((flow) => {
+      const status = String(flow?.flowStatus || '');
+      if (!['workers_deployed', 'job_in_progress', 'extension_pending'].includes(status)) return;
       const tracks = ensureWorkerTracks(flow);
-      flow.deployment.workerTracks = tracks.map((row) => (
-        String(row.workerId) === String(worker.id)
-          ? { ...row, attendance: normalized, attendanceDate: today, dailyLog: upsertDailyLog(row.dailyLog, entry) }
-          : row
-      ));
-      flowApi()?.upsertFlow(flow);
+      const ids = new Set((flow.deployment?.workerIds || []).map(String).filter(Boolean));
+      tracks.forEach((track) => {
+        const id = String(track?.workerId || '');
+        if (id) ids.add(id);
+      });
+      ids.forEach((id) => {
+        const worker = findWorkerById(id);
+        const track = tracks.find((row) => String(row.workerId) === String(id)) || null;
+        rows.push({
+          workerId: id,
+          name: worker?.fullName || track?.name || id,
+          jobTitle: flow.jobTitle || 'Job',
+          clientName: flow.clientName || 'Client',
+          farm: track?.siteName || track?.place || flow.location || '',
+          mark: shownAttendance(worker, track),
+          date: today,
+          flowId: flow.id,
+        });
+      });
+    });
+    return rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  }
+
+  function renderAttendanceBoard() {
+    const list = document.getElementById('agencyAttendanceList');
+    const dateEl = document.getElementById('agencyAttendanceDate');
+    if (dateEl) dateEl.textContent = localDateKey();
+    if (!list) return;
+    const rows = collectTodayAttendanceRows();
+    if (!rows.length) {
+      list.innerHTML = '<p class="empty-note">No deployed workers yet. After you deploy a crew, client attendance shows here.</p>';
+      return;
     }
-    persistAll();
-    renderAll();
-    if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
+    list.innerHTML = `<div class="attendance-board-list">${rows.map((row) => `
+      <div class="attendance-board-row">
+        <div>
+          <strong>${escapeHtml(row.name)}</strong>
+          <div class="attendance-board-meta">${escapeHtml(row.jobTitle)} · ${escapeHtml(row.clientName)}</div>
+        </div>
+        <div class="attendance-board-meta">${escapeHtml(row.farm || '—')}</div>
+        <div>${attendancePill(row.mark)}</div>
+      </div>`).join('')}</div>`;
   }
 
   function ensureWorkerTracks(flow) {
@@ -3526,6 +3553,7 @@
     paintWorkerPoolStats(state.workers);
     paintWorkerProfileReminder();
     pushWorkerProfileReviewNotification(false);
+    renderAttendanceBoard();
     let rows = state.workers.slice();
     if (state.workerStatusFilter && state.workerStatusFilter !== 'all') {
       rows = rows.filter((w) => workerStatusBucket(w) === state.workerStatusFilter);
@@ -3543,6 +3571,8 @@
     tbody.innerHTML = rows.map((w) => {
       const dep = w.deployment;
       const span = dep ? deploymentWindow(w) : { startDate: '', endDate: '' };
+      const flow = dep?.flowId ? resolveRequestFlow(dep.flowId, false) : null;
+      const track = workerTrack(w, flow);
       const depHtml = dep
         ? `${escapeHtml(dep.jobTitle || 'Job')} · ${escapeHtml(dep.clientName || '')}<br><small>${formatDate(span.startDate)} – ${formatDate(span.endDate)}</small>${dep.fieldStatus ? `<br><span class="field-status">${escapeHtml(dep.fieldStatus)}</span>` : ''}${dep.scheduleMark ? ` <span class="field-status">${escapeHtml(dep.scheduleMark)}</span>` : ''}`
         : ((w.status === 'Unavailable' || w.status === 'Inactive') && w.unavailableReason ? `<small>${escapeHtml(w.unavailableReason)}</small>` : '—');
@@ -3555,9 +3585,10 @@
         <td>${yearCountLabel(w.experience)}</td>
         <td class="pool-status"><span class="pool-status-stack"><span class="status-badge ${statusClass(w.status)}">${escapeHtml(w.status)}</span>${(w.status === 'Unavailable' || w.status === 'Inactive') && w.unavailableReason ? `<span class="pool-status-reason">${escapeHtml(w.unavailableReason)}</span>` : ''}</span></td>
         <td>${depHtml}</td>
+        <td>${dep ? attendancePill(shownAttendance(w, track)) : '—'}</td>
       </tr>
       <tr class="worker-status-space">
-        <td colspan="8">
+        <td colspan="9">
           <div class="worker-progress-panel">
             ${workStatusPanel(w)}
             <div class="worker-status-bar">
@@ -3568,7 +3599,7 @@
           </div>
         </td>
       </tr>`;
-    }).join('') || `<tr><td colspan="7" class="empty-cell">${emptyMsg}</td></tr>`;
+    }).join('') || `<tr><td colspan="9" class="empty-cell">${emptyMsg}</td></tr>`;
   }
 
   function renderAssignments() {

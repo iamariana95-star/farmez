@@ -2504,6 +2504,46 @@
     font-weight: 700;
 }
 
+.attendance-board {
+    padding: 16px 18px;
+}
+.attendance-board-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+.attendance-board-date {
+    font-size: 12px;
+    font-weight: 700;
+    color: #1f7b3e;
+    background: #e8f6ec;
+    border: 1px solid #c8e6b5;
+    border-radius: 999px;
+    padding: 4px 10px;
+}
+.attendance-board-list {
+    display: grid;
+    gap: 8px;
+}
+.attendance-board-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    padding: 10px 12px;
+    border: 1px solid #e2ede5;
+    border-radius: 12px;
+    background: #fff;
+}
+.attendance-board-row strong { color: #0f4b2b; }
+.attendance-board-meta { color: #5a7f6a; font-size: 12px; }
+@media (max-width: 700px) {
+    .attendance-board-row { grid-template-columns: 1fr; }
+}
+
 .attendance-row {
     color: #0f4b2b;
     font-size: 12px;

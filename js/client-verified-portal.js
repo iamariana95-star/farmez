@@ -6198,7 +6198,7 @@
     return 'Pending';
   }
 
-  function clientAttendance(person, status) {
+  function clientAttendance(person) {
     const today = localDateKey();
     const savedStamp = person?.workAttendance;
     if (savedStamp && savedStamp.date === today) {
@@ -6213,7 +6213,6 @@
       const mark = normalizeAttendance(person.trackAttendance);
       if (mark) return mark;
     }
-    if (status === 'Deployed' || status === 'In progress') return 'present';
     return '';
   }
 
@@ -6223,8 +6222,75 @@
   }
 
   function attendancePill(mark) {
-    if (!mark) return '<span class="work-note">—</span>';
+    if (!mark) return '<span class="work-note">Not marked</span>';
     return `<span class="work-pill attend-${mark}">${escapeHtml(attendanceLabel(mark))}</span>`;
+  }
+
+  function upsertDailyLog(existing, entry) {
+    const list = Array.isArray(existing) ? existing.slice() : [];
+    const date = String(entry?.date || '');
+    if (!date) return list;
+    const idx = list.findIndex((item) => item && item.date === date);
+    if (idx >= 0) list[idx] = { ...list[idx], ...entry };
+    else list.push(entry);
+    return list.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  }
+
+  function attendanceSwitch(flowId, workerId, mark, name) {
+    const fid = escapeHtml(flowId || '');
+    const id = escapeHtml(workerId || '');
+    const who = escapeHtml(name || 'this worker');
+    return `<div class="attendance-switch" role="group" aria-label="Today's attendance for ${who}">${['present', 'absent', 'late'].map((value) => `<button type="button" class="attendance-choice${mark === value ? ' is-on' : ''}" data-action="set-attendance" data-flow-id="${fid}" data-worker-id="${id}" data-mark="${value}">${attendanceLabel(value)}</button>`).join('')}</div>`;
+  }
+
+  function setClientAttendance(flowId, workerId, mark) {
+    const Flow = flowApi();
+    const flow = Flow?.getFlowById(flowId);
+    const normalized = normalizeAttendance(mark);
+    if (!flow?.deployment || !normalized || !workerId) return;
+    const today = localDateKey();
+    if (!Array.isArray(flow.deployment.workerTracks)) flow.deployment.workerTracks = [];
+    let row = flow.deployment.workerTracks.find((item) => String(item.workerId) === String(workerId));
+    const people = workersForFlow(flow);
+    const person = people.find((item) => String(item.id) === String(workerId));
+    if (!row) {
+      row = {
+        workerId,
+        name: person?.name || workerId,
+        status: person?.fieldStatus || 'Scheduled',
+        note: '',
+        place: person?.place || '',
+        progress: Number(person?.progress) || 0,
+        dailyLog: [],
+        attendance: '',
+        attendanceDate: '',
+      };
+      flow.deployment.workerTracks.push(row);
+    }
+    row.attendance = normalized;
+    row.attendanceDate = today;
+    row.dailyLog = upsertDailyLog(row.dailyLog, {
+      date: today,
+      attendance: normalized,
+      place: row.place || '',
+      note: row.note || '',
+      at: new Date().toISOString(),
+      by: 'client',
+    });
+    Flow.upsertFlow?.(flow);
+    const N = notifyApi();
+    if (N) {
+      N.notifyJob(
+        'agency',
+        flow.agencyId,
+        'Attendance updated',
+        `${getClientInfo().name || 'Client'} marked ${row.name || 'a worker'} as ${attendanceLabel(normalized)} on "${flow.jobTitle || 'the job'}".`,
+        flow.jobId
+      );
+    }
+    const mount = document.getElementById('matchedCrewList');
+    if (mount) mount.removeAttribute('data-crew');
+    renderMatchedCrew();
   }
 
   function clientDeploymentSummary() {
@@ -6288,10 +6354,14 @@
 
   function crewRowHtml(flow, job, worker) {
     const status = clientWorkStatus(flow, worker);
-    const mark = clientAttendance(worker, status);
+    const mark = clientAttendance(worker);
+    const canMark = ['Deployed', 'In progress'].includes(status);
     const note = String(worker.note || worker.reason || '').trim();
     const noteHtml = note && !/^\d+\s*%/.test(note) ? `<p class="work-note">${escapeHtml(note)}</p>` : '';
     const farmLabel = worker.siteName || worker.place || workerPlace(worker, flow, job) || '—';
+    const attendanceHtml = canMark
+      ? `<div class="attendance-row"><span>Today</span>${attendanceSwitch(flow.id, worker.id, mark, worker.name)}</div>${noteHtml}`
+      : `${attendancePill(mark)}${noteHtml}`;
     return `<tr>
       <td>${escapeHtml(worker.name)}</td>
       <td>${escapeHtml(displayContact(worker.contact))}</td>
@@ -6305,7 +6375,7 @@
       <td>${escapeHtml(formatClock(flow.startTime) || '—')}</td>
       <td>${escapeHtml(formatClock(flow.endTime) || '—')}</td>
       <td>${workPill(status)}</td>
-      <td>${attendancePill(mark)}${noteHtml}</td>
+      <td>${attendanceHtml}</td>
     </tr>`;
   }
 
@@ -6860,6 +6930,10 @@
       if (action === 'rate-agency') {
         const rateJob = state.jobs.find((j) => j.id === (jobId || state.activeJobId || state.viewingMatchJobId));
         openRateAgency(agencyId, btn.dataset.agencyName, rateJob);
+      }
+      if (action === 'set-attendance') {
+        setClientAttendance(btn.dataset.flowId, btn.dataset.workerId, btn.dataset.mark);
+        return;
       }
       if (action === 'worker-skills') {
         const name = btn.dataset.name || 'Worker';
