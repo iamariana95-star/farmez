@@ -2259,6 +2259,37 @@
     successPopup(accept ? 'Extended' : 'Declined', accept ? `New end date: ${flow.endDate}.` : 'Original end date still applies.');
   }
 
+  function farmJobLabel(site, index) {
+    const name = String(site?.name || '').trim();
+    const fallback = `Job ${index + 1}`;
+    if (!name || /^farm\s*\d+$/i.test(name)) return fallback;
+    if (/^job\s*\d+$/i.test(name)) return name;
+    return `Job ${index + 1}: ${name}`;
+  }
+
+  function farmWorkersNeeded(site, flow) {
+    const own = Number(site?.workersNeeded ?? site?.workers_needed);
+    if (Number.isFinite(own) && own > 0) return own;
+    const sites = farmSitesOf(flow);
+    if (sites.length <= 1) return requestedCrewCap(flow);
+    return 0;
+  }
+
+  function deployFarmQuotaHtml(flow) {
+    const sites = farmSitesOf(flow);
+    if (sites.length <= 1) return '';
+    return `<div style="margin-top:10px;padding:10px 12px;border:1px solid #d7ebda;border-radius:12px;background:#f7fbf8;">
+      <strong style="color:#0f4b2b;">Workers needed by job/farm</strong>
+      <ul style="margin:8px 0 0;padding-left:18px;color:#1c3a2b;">
+        ${sites.map((site, index) => {
+          const need = farmWorkersNeeded(site, flow);
+          return `<li><strong>${escapeHtml(farmJobLabel(site, index))}</strong> — needs <strong>${need}</strong> worker${need === 1 ? '' : 's'}${site.location ? ` · ${escapeHtml(site.location)}` : ''}</li>`;
+        }).join('')}
+      </ul>
+      <p style="margin:8px 0 0;font-size:12px;color:#6f9a7c;">Total for this request: <strong>${requestedCrewCap(flow)}</strong> workers.</p>
+    </div>`;
+  }
+
   function openDeployModal(flowId) {
     const Flow = flowApi();
     const flow = resolveRequestFlow(flowId, true);
@@ -2281,12 +2312,13 @@
     const needed = requestedCrewCap(flow);
     summary.innerHTML = `
       <p><strong>${escapeHtml(flow.jobTitle)}</strong> · ${escapeHtml(flow.clientName)}</p>
-      <p>Workers required: <strong>${needed}</strong> · Skills: ${escapeHtml((flow.skills || []).join(', '))}</p>
+      <p>Workers required (total): <strong>${needed}</strong> · Skills: ${escapeHtml((flow.skills || []).join(', '))}</p>
       <p>Matched names below are <strong>recommendations only</strong>. You choose the final crew manually (skills, availability, and headcount).</p>
-      <p>You can select up to ${needed} worker${needed === 1 ? '' : 's'}.${multiFarm ? ' Assign workers to each farm up to that farm’s quota.' : ''}</p>
+      <p>You can select up to ${needed} worker${needed === 1 ? '' : 's'}.${multiFarm ? ' Assign workers to each job/farm up to that farm’s needed count.' : ''}</p>
+      ${deployFarmQuotaHtml(flow)}
       <div style="margin-top:6px;">${farmsLocationHtml(flow)}</div>
       <p>Start: ${formatDate(flow.startDate)} · End: ${formatDate(flow.endDate || flow.deployment?.endDate)}</p>
-      ${multiFarm ? '<p style="font-size:12px;color:#6f9a7c;margin-top:6px;"><strong>Review default:</strong> per-farm quotas — pick a farm for each selected worker.</p>' : ''}`;
+      ${multiFarm ? '<p style="font-size:12px;color:#6f9a7c;margin-top:6px;"><strong>Review default:</strong> per-job quotas — pick workers under each job panel.</p>' : ''}`;
 
     list.innerHTML = deployWorkerChoicesHtml(flow);
     list.dataset.workerCap = String(needed);
@@ -2319,10 +2351,11 @@
     summary.innerHTML = `
       <p><strong>${escapeHtml(flow.jobTitle)}</strong> · ${escapeHtml(flow.clientName)}</p>
       <p>Matched workers are <strong>recommendations</strong>. Confirming deploys only the crew you select.</p>
-      <p>Workers required: <strong>${needed}</strong> · Skills: ${escapeHtml((flow.skills || []).join(', '))}</p>
-      <p>You choose the final deployment manually — skills, availability, and required headcount.${multiFarm ? ' Assign workers to each farm up to that farm’s quota.' : ''}</p>
+      <p>Workers required (total): <strong>${needed}</strong> · Skills: ${escapeHtml((flow.skills || []).join(', '))}</p>
+      <p>You choose the final deployment manually — skills, availability, and required headcount.${multiFarm ? ' Assign workers to each job/farm up to that farm’s needed count.' : ''}</p>
+      ${deployFarmQuotaHtml(flow)}
       <div style="margin-top:6px;">${farmsLocationHtml(flow)}</div>
-      ${multiFarm ? '<p style="font-size:12px;color:#6f9a7c;margin-top:6px;"><strong>Review default:</strong> per-farm quotas — pick a farm for each selected worker.</p>' : ''}`;
+      ${multiFarm ? '<p style="font-size:12px;color:#6f9a7c;margin-top:6px;"><strong>Review default:</strong> per-job quotas — pick workers under each job panel.</p>' : ''}`;
 
     list.innerHTML = deployWorkerChoicesHtml(flow);
     list.dataset.workerCap = String(needed);
@@ -2330,6 +2363,45 @@
 
     if (confirmBtn) confirmBtn.innerHTML = '<i class="fas fa-user-check"></i> Confirm deployment';
     modal.style.display = 'flex';
+  }
+
+  function updateDeployFarmQuotaBreakdown() {
+    const host = document.getElementById('deployFarmQuotaBreakdown');
+    if (!host) return;
+    const flow = resolveRequestFlow(state.activeDeployFlowId, true);
+    const sites = farmSitesOf(flow);
+    if (!flow || sites.length <= 1) {
+      host.hidden = true;
+      host.innerHTML = '';
+      return;
+    }
+    host.hidden = false;
+    host.innerHTML = sites.map((site, index) => {
+      const need = farmWorkersNeeded(site, flow);
+      const selected = [...document.querySelectorAll('#deployWorkersList .deploy-worker-row[data-farm-id] .deploy-worker-check:checked')]
+        .filter((box) => String(box.closest('[data-farm-id]')?.getAttribute('data-farm-id') || '') === String(site.id || ''))
+        .length;
+      const complete = need > 0 && selected === need;
+      const over = need > 0 && selected > need;
+      const label = farmJobLabel(site, index);
+      return `<article class="deploy-farm-quota-card${complete ? ' is-complete' : ''}${over ? ' is-over' : ''}" data-farm-id="${escapeHtml(site.id)}">
+        <div>
+          <strong>${escapeHtml(label)}</strong>
+          <div class="deploy-farm-quota-meta">${escapeHtml(site.location || 'Location not listed')}</div>
+        </div>
+        <div><strong>${selected}</strong> / ${need} needed</div>
+      </article>`;
+    }).join('');
+    document.querySelectorAll('#deployWorkersList .farm-site-card[data-farm-id]').forEach((card) => {
+      const farmId = card.getAttribute('data-farm-id');
+      const site = sites.find((item) => String(item.id) === String(farmId));
+      const need = farmWorkersNeeded(site, flow);
+      const selected = card.querySelectorAll('.deploy-worker-check:checked').length;
+      const countEl = card.querySelector('[data-farm-selected-count]');
+      if (countEl) countEl.textContent = String(selected);
+      const needEl = card.querySelector('[data-farm-needed-count]');
+      if (needEl) needEl.textContent = String(need);
+    });
   }
 
   function updateDeploySelectionCounter(required, selected) {
@@ -2345,10 +2417,12 @@
       : document.querySelectorAll('#deployWorkersList .deploy-worker-check:checked').length;
     if (selectedEl) selectedEl.textContent = String(count);
     if (requiredEl) requiredEl.textContent = String(needed);
-    if (!wrap) return;
-    wrap.classList.toggle('is-complete', needed > 0 && count === needed);
-    wrap.classList.toggle('is-over', needed > 0 && count > needed);
-    wrap.setAttribute('aria-label', `Selected ${count} of ${needed} required workers`);
+    if (wrap) {
+      wrap.classList.toggle('is-complete', needed > 0 && count === needed);
+      wrap.classList.toggle('is-over', needed > 0 && count > needed);
+      wrap.setAttribute('aria-label', `Selected ${count} of ${needed} required workers`);
+    }
+    updateDeployFarmQuotaBreakdown();
   }
 
   function scoreWorkerCloseness(flow, worker) {
@@ -2388,14 +2462,15 @@
     const topClosest = ordered.filter((w) => workerStatusBucket(w) === 'Available').slice(0, 10);
     const noneFit = ordered.every((w) => !w.meets);
     const farmHint = multiFarm
-      ? `<p class="match-crew-note">Per-farm quotas: ${sites.map((s) => `${escapeHtml(s.name || 'Farm')}: ${Number(s.workersNeeded) || 0}`).join(' · ')}</p>`
+      ? `<p class="match-crew-note">Workers needed by job: ${sites.map((s, i) => `${escapeHtml(farmJobLabel(s, i))}: ${farmWorkersNeeded(s, flow)}`).join(' · ')}</p>`
       : '';
     const matchHint = noneFit
       ? `<div class="no-match-panel" style="margin-bottom:10px;"><p><strong>No strong skill matches right now.</strong> Closest available workers are shown as <em>recommendations</em> only — you still decide the final crew.</p></div>`
       : `<p class="match-crew-note">System recommendations: up to 10 workers closest to this request (${topClosest.length} highlighted). Final deployment is your manual decision.</p>`;
     const highlightIds = new Set(topClosest.map((w) => String(w.id)));
-    const panelSites = sites.length ? sites : [{ id: 'farm-1', name: 'Farm 1', location: flow.location || '', workersNeeded: requestedCrewCap(flow) }];
-    const panels = panelSites.map((site) => {
+    const panelSites = sites.length ? sites : [{ id: 'farm-1', name: 'Job 1', location: flow.location || '', workersNeeded: requestedCrewCap(flow) }];
+    const panels = panelSites.map((site, index) => {
+      const need = farmWorkersNeeded(site, flow);
       const rows = ordered.map((w) => {
         const busy = workerBusyHint(w, flow);
         const meets = !!w.meets;
@@ -2423,14 +2498,18 @@
       }).join('') || '<p class="empty-note">No workers in this pool.</p>';
       const skills = Array.isArray(site.skills) ? site.skills.join(', ') : (site.role || (flow.skills || []).join(', '));
       const duration = site.duration || (site.durationWeeks ? `${site.durationWeeks} week(s)` : '');
+      const label = farmJobLabel(site, index);
       return `<section class="farm-site-card" data-farm-id="${escapeHtml(site.id)}" style="margin-bottom:12px;">
-        <strong style="color:#0f4b2b;">${escapeHtml(site.name || 'Farm')}</strong>
-        <p style="margin:4px 0 8px;font-size:13px;color:#1c3a2b;">${escapeHtml(site.location || flow.location || '—')} · ${Number(site.workersNeeded) || 0} workers${skills ? ` · ${escapeHtml(skills)}` : ''}${site.startDate ? ` · starts ${escapeHtml(formatDate(site.startDate))}` : ''}${duration ? ` · ${escapeHtml(duration)}` : ''}</p>
+        <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap;">
+          <strong style="color:#0f4b2b;">${escapeHtml(label)}</strong>
+          <span style="font-size:13px;font-weight:700;color:#145c2c;">Needs <span data-farm-needed-count>${need}</span> · Selected <span data-farm-selected-count>0</span></span>
+        </div>
+        <p style="margin:4px 0 8px;font-size:13px;color:#1c3a2b;">${escapeHtml(site.location || flow.location || '—')}${skills ? ` · ${escapeHtml(skills)}` : ''}${site.startDate ? ` · starts ${escapeHtml(formatDate(site.startDate))}` : ''}${duration ? ` · ${escapeHtml(duration)}` : ''}</p>
         ${site.notes ? `<p style="font-size:12px;color:#6f9a7c;">${escapeHtml(site.notes)}</p>` : ''}
         ${rows}
       </section>`;
     }).join('');
-    return farmHint + matchHint + '<p class="match-crew-note">Pick workers in each farm panel. A worker can be on only one active farm.</p>' + (panels || '<p class="empty-note">No workers in pool. Add workers first.</p>');
+    return farmHint + matchHint + '<p class="match-crew-note">Pick workers in each job panel up to that job’s needed count. A worker can be on only one active job/farm.</p>' + (panels || '<p class="empty-note">No workers in pool. Add workers first.</p>');
   }
 
   function closeDeployModal() {
@@ -5024,12 +5103,12 @@
     const sites = farmSitesOf(record);
     if (!sites.length) return locationHtml(record);
     return sites.map((site, index) => {
-      const workers = Number(site.workersNeeded || site.workers_needed) || 0;
+      const workers = farmWorkersNeeded(site, record);
       const skills = Array.isArray(site.skills) ? site.skills.join(', ') : (site.role || '');
       const start = site.startDate || record.startDate || '';
       const duration = site.duration || (site.durationWeeks ? `${site.durationWeeks} week(s)` : '');
       const notes = site.notes ? ` · ${site.notes}` : '';
-      return `<div style="margin-bottom:6px;"><strong>${escapeHtml(site.name || `Farm ${index + 1}`)}</strong> — ${escapeHtml(site.location || '—')} · ${workers} worker${workers === 1 ? '' : 's'}${skills ? ` · ${escapeHtml(skills)}` : ''}${start ? ` · starts ${escapeHtml(formatDate(start))}` : ''}${duration ? ` · ${escapeHtml(duration)}` : ''}${notes ? escapeHtml(notes) : ''}</div>`;
+      return `<div style="margin-bottom:6px;"><strong>${escapeHtml(farmJobLabel(site, index))}</strong> — ${escapeHtml(site.location || '—')} · needs <strong>${workers}</strong> worker${workers === 1 ? '' : 's'}${skills ? ` · ${escapeHtml(skills)}` : ''}${start ? ` · starts ${escapeHtml(formatDate(start))}` : ''}${duration ? ` · ${escapeHtml(duration)}` : ''}${notes ? escapeHtml(notes) : ''}</div>`;
     }).join('');
   }
 

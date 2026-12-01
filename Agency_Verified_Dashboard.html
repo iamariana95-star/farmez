@@ -533,6 +533,27 @@
         }
         .deploy-selection-counter.is-complete { background: #e8f6ec; border-color: #1f7b3e; }
         .deploy-selection-counter.is-over { background: #fff1f0; border-color: #f0b4b0; color: #8a1f1a; }
+        .deploy-farm-quota-breakdown {
+            display: grid;
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .deploy-farm-quota-card {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 14px;
+            border-radius: 12px;
+            background: #fff;
+            border: 1px solid #e2ede5;
+            color: #0f4b2b;
+            font-size: 13px;
+        }
+        .deploy-farm-quota-card strong { color: #145c2c; }
+        .deploy-farm-quota-card.is-complete { background: #e8f6ec; border-color: #1f7b3e; }
+        .deploy-farm-quota-card.is-over { background: #fff1f0; border-color: #f0b4b0; color: #8a1f1a; }
+        .deploy-farm-quota-meta { color: #5a7f6a; font-size: 12px; }
         .match-badge.is-recommendation { background: #eef6ea; color: #1f7b3e; border: 1px solid #c8e6b5; }
         .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; align-items: center; justify-content: center; }
         .modal-content { background: white; border-radius: 28px; width: 560px; max-width: 92%; padding: 28px; max-height: 88vh; overflow-y: auto; }
@@ -1361,6 +1382,7 @@
         <div id="deploySelectionCounter" class="deploy-selection-counter" aria-live="polite">
             Selected <strong id="deploySelectedCount">0</strong> of <strong id="deployRequiredCount">0</strong> required
         </div>
+        <div id="deployFarmQuotaBreakdown" class="deploy-farm-quota-breakdown" hidden aria-live="polite"></div>
         <h4 style="margin:14px 0 10px;color:#0f4b2b;">Your worker pool</h4>
         <p style="font-size:12px;color:#6f9a7c;margin:0 0 10px;">Matched workers are labeled <em>Recommendation</em>. Select or deselect freely — FarmEZ does not auto-deploy.</p>
         <div id="deployWorkersList"></div>
@@ -1455,7 +1477,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/agency-verified-portal.js?v=20260301e"></script>
-    <script src="js/agency-verified-dashboard.boot.js?v=20260301e"></script>
+<script src="js/agency-verified-portal.js?v=20260301f"></script>
+    <script src="js/agency-verified-dashboard.boot.js?v=20260301f"></script>
 </body>
 </html>
