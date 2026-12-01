@@ -1814,10 +1814,16 @@
     return needed.some((skill) => have.includes(String(skill).toLowerCase()));
   }
 
-  function workerMatchesRequest(worker, record) {
+  function workerFreeForRequest(worker, record) {
     if (workerStatusBucket(worker) !== 'Available') return false;
-    const otherJob = worker?.deployment?.flowId && String(worker.deployment.flowId) !== String(record?.flowId || record?.id || '');
-    if (otherJob) return false;
+    const thisJob = String(record?.flowId || record?.id || '');
+    if (worker?.deployment?.flowId && String(worker.deployment.flowId) !== thisJob) return false;
+    if (workerIsOnDeployedJob(worker) && String(worker.deployment?.flowId || '') !== thisJob) return false;
+    return true;
+  }
+
+  function workerMatchesRequest(worker, record) {
+    if (!workerFreeForRequest(worker, record)) return false;
     return workerMeetsSkillRequest(worker, record);
   }
 
@@ -1910,10 +1916,7 @@
 
   function matchingWorkersHtml(record) {
     const matches = (state.workers || [])
-      .filter((worker) => {
-        const sameJob = worker?.deployment?.flowId && String(worker.deployment.flowId) === String(record.flowId || record.id || '');
-        return sameJob || workerMatchesRequest(worker, record);
-      })
+      .filter((worker) => workerMatchesRequest(worker, record))
       .sort((a, b) => (Number(b.experience) || 0) - (Number(a.experience) || 0));
     const skills = requestSkillNames(record).join(', ') || record.workType || 'this job';
     const hint = requestSkillNames(record)[0] || record.workType || 'Work, skills, pay';
@@ -2485,7 +2488,8 @@
   function deployWorkerChoicesHtml(flow) {
     const sites = farmSitesOf(flow);
     const multiFarm = sites.length > 1;
-    const scored = (state.workers || []).map((w) => ({
+    const freePool = (state.workers || []).filter((w) => workerFreeForRequest(w, flow));
+    const scored = freePool.map((w) => ({
       ...w,
       closeness: scoreWorkerCloseness(flow, w),
       meets: workerMeetsSkillRequest(w, flow),
@@ -2495,16 +2499,18 @@
       if (skill) return skill;
       const close = (Number(b.closeness) || 0) - (Number(a.closeness) || 0);
       if (close) return close;
-      return (String(b.status || '') === 'Available' ? 1 : 0) - (String(a.status || '') === 'Available' ? 1 : 0);
+      return String(a.fullName || '').localeCompare(String(b.fullName || ''));
     });
-    const topClosest = ordered.filter((w) => workerStatusBucket(w) === 'Available').slice(0, 10);
-    const noneFit = ordered.every((w) => !w.meets);
+    const topClosest = ordered.slice(0, 10);
+    const noneFit = !ordered.length || ordered.every((w) => !w.meets);
     const farmHint = multiFarm
       ? `<p class="match-crew-note">Workers needed by job: ${sites.map((s, i) => `${escapeHtml(farmJobLabel(s, i))}: ${farmWorkersNeeded(s, flow)}`).join(' · ')}</p>`
       : '';
-    const matchHint = noneFit
-      ? `<div class="no-match-panel" style="margin-bottom:10px;"><p><strong>No strong skill matches right now.</strong> Closest available workers are shown as <em>recommendations</em> only — you still decide the final crew.</p></div>`
-      : `<p class="match-crew-note">System recommendations: up to 10 workers closest to this request (${topClosest.length} highlighted). Final deployment is your manual decision.</p>`;
+    const matchHint = !ordered.length
+      ? `<div class="no-match-panel" style="margin-bottom:10px;"><p><strong>No available workers right now.</strong> Deployed workers stay off this list until their current job ends.</p></div>`
+      : (noneFit
+        ? `<div class="no-match-panel" style="margin-bottom:10px;"><p><strong>No strong skill matches right now.</strong> Closest available workers are shown as <em>recommendations</em> only — you still decide the final crew. Deployed workers are hidden.</p></div>`
+        : `<p class="match-crew-note">System recommendations: up to 10 available workers closest to this request (${topClosest.length} highlighted). Deployed workers are excluded. Final deployment is your manual decision.</p>`);
     const highlightIds = new Set(topClosest.map((w) => String(w.id)));
     const panelSites = sites.length ? sites : [{ id: 'farm-1', name: 'Job 1', location: flow.location || '', workersNeeded: requestedCrewCap(flow) }];
     const panels = panelSites.map((site, index) => {
@@ -2512,8 +2518,7 @@
       const rows = ordered.map((w) => {
         const busy = workerBusyHint(w, flow);
         const meets = !!w.meets;
-        const available = workerStatusBucket(w) === 'Available';
-        const disabled = !isAgencyVerified() || !available || !!busy;
+        const disabled = !isAgencyVerified() || !!busy;
         const contactBits = [w.contact, w.communityContact ? `via ${w.communityContact}` : ''].filter(Boolean).join(' · ');
         const isRecommended = highlightIds.has(String(w.id));
         let badge = '';
@@ -2527,13 +2532,13 @@
         return `<div class="deploy-worker-row ${disabled ? 'disabled' : ''}${isRecommended ? ' is-top-match' : ''}" data-farm-id="${escapeHtml(site.id)}">
           <label style="display:flex;gap:10px;align-items:flex-start;flex:1;margin:0;cursor:pointer;">
             <input type="checkbox" class="deploy-worker-check" value="${w.id}" ${disabled ? 'disabled' : ''}>
-            <span style="flex:1;"><strong>${escapeHtml(w.fullName)}</strong> · ${escapeHtml(w.location)} · ${escapeHtml(w.status)}<br>
+            <span style="flex:1;"><strong>${escapeHtml(w.fullName)}</strong> · ${escapeHtml(w.location)} · Available<br>
             <small>${escapeHtml(workerSkillNames(w).join(', ') || 'No skills listed')}${contactBits ? ' · ' + escapeHtml(contactBits) : ''}${busy ? ' · ' + escapeHtml(busy) : ''}</small></span>
           </label>
           <input type="hidden" class="deploy-worker-site" data-worker-id="${w.id}" value="${escapeHtml(site.id)}">
           ${badge}
         </div>`;
-      }).join('') || '<p class="empty-note">No workers in this pool.</p>';
+      }).join('') || '<p class="empty-note">No available workers for this job. Deployed workers are excluded from matching.</p>';
       const skills = Array.isArray(site.skills) ? site.skills.join(', ') : (site.role || (flow.skills || []).join(', '));
       const duration = site.duration || (site.durationWeeks ? `${site.durationWeeks} week(s)` : '');
       const label = farmJobLabel(site, index);
@@ -3255,12 +3260,14 @@
       }
     }
     const alreadyOut = ids.map((id) => findWorkerById(id)).filter((worker) => {
-      if (!worker) return false;
-      if (workerStatusBucket(worker) === 'Inactive' || workerStatusBucket(worker) === 'Unavailable') return true;
+      if (!worker) return true;
+      if (!workerFreeForRequest(worker, flow)) return true;
+      const bucket = workerStatusBucket(worker);
+      if (bucket === 'Deployed' || bucket === 'Inactive' || bucket === 'Unavailable') return true;
       return worker.deployment?.flowId && String(worker.deployment.flowId) !== String(flow.id);
     });
     if (alreadyOut.length) {
-      const names = alreadyOut.map((worker) => worker.fullName || worker.id).join(', ');
+      const names = alreadyOut.map((worker) => worker?.fullName || worker?.id || 'Worker').join(', ');
       return Swal.fire('Already deployed', `${names} cannot be sent to another job until that job ends or their status changes.`, 'warning');
     }
 
@@ -4916,7 +4923,8 @@
       dailyRate: Number(worker.dailyRate) || 0,
       experience: Number(worker.experience) || 0,
       notes: String(worker.notes || '').slice(0, 500),
-      status: worker.status || 'Available',
+      status: workerStatusBucket(worker) || worker.status || 'Available',
+      is_available: workerStatusBucket(worker) === 'Available',
       unavailableReason: String(worker.unavailableReason || '').slice(0, 200),
       workAttendance: worker.workAttendance && worker.workAttendance.date ? {
         date: String(worker.workAttendance.date),
@@ -5400,8 +5408,10 @@
     if (!agencyCanDeployFlow(flow)) {
       return Swal.fire('Not ready', 'Approve this request first, then deploy workers from the Action column or this panel.', 'info');
     }
-    const ids = [...document.querySelectorAll('#requestMatchCrew .match-worker-check:checked')].map((box) => box.value);
-    if (!ids.length) return Swal.fire('Select workers', 'Check the workers to deploy, or press All.', 'warning');
+    const ids = [...document.querySelectorAll('#requestMatchCrew .match-worker-check:checked')]
+      .map((box) => box.value)
+      .filter((id) => workerFreeForRequest(findWorkerById(id), flow));
+    if (!ids.length) return Swal.fire('Select workers', 'Check available workers to deploy. Deployed workers cannot be selected again.', 'warning');
     state.activeDeployFlowId = flow.id;
     state.workerPickMode = 'split';
     confirmDeployWorkers(ids);

@@ -107,8 +107,12 @@
     const crew = agency && Array.isArray(agency.crew) ? agency.crew : [];
     if (!crew.length) return null;
     return crew.filter(function (worker) {
-      const status = String((worker && worker.status) || 'available').trim().toLowerCase();
-      return status === 'available' || status === 'active';
+      if (!worker) return false;
+      if (worker.is_available === false || worker.is_available === 0) return false;
+      if (worker.deployment && worker.deployment.flowId) return false;
+      const status = String(worker.status || 'available').trim().toLowerCase();
+      if (status === 'deployed' || status === 'assigned' || status === 'unavailable' || status === 'inactive') return false;
+      return status === 'available' || status === 'active' || status === '';
     }).length;
   }
 

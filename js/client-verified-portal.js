@@ -1003,7 +1003,10 @@
 
   function workerFitsJob(worker, job) {
     const status = String(worker?.status || '').trim().toLowerCase();
+    if (worker?.is_available === false || worker?.is_available === 0) return false;
+    if (['deployed', 'assigned', 'unavailable', 'inactive'].includes(status)) return false;
     if (status && status !== 'available' && status !== 'active') return false;
+    if (worker?.deployment?.flowId) return false;
     const needed = jobSkillNames(job);
     if (!needed.length) return true;
     if (window.FarmEZLaborTypes?.skillsOverlap) {
@@ -1139,8 +1142,7 @@
       const agency = normalizeAgencyCard(agencyRaw);
       if (!agency) return;
       crewRecords(agency).forEach((worker) => {
-        const status = String(worker?.status || '').trim().toLowerCase();
-        if (status && status !== 'available' && status !== 'active') return;
+        if (!workerFitsJob(worker, job)) return;
         const scored = scoreWorkerMatch(job, worker);
         rows.push({
           ...worker,

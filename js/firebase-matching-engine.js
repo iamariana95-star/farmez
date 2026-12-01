@@ -82,7 +82,9 @@ function capacityScore(availableWorkers, workersNeeded) {
 function workerFitsRequest(worker, request) {
   const status = String(worker?.status || '').trim().toLowerCase();
   if (worker?.is_available === false || worker?.is_available === 0) return false;
+  if (['deployed', 'assigned', 'unavailable', 'inactive'].includes(status)) return false;
   if (status && status !== 'available' && status !== 'active') return false;
+  if (worker?.deployment?.flowId) return false;
   const needed = [].concat(request?.skills || [], request?.work_type || request?.workType || []);
   const own = [].concat(worker?.skills || [], worker?.skill_tags || [], worker?.workTypes || [], worker?.jobTypes || []);
   const overlap = globalThis.FarmEZLaborTypes?.skillsOverlap;
