@@ -796,6 +796,7 @@
         return normalizeWorkerRecord({
           ...remote,
           fullName: saved.fullName || remote.fullName,
+          gender: saved.gender || remote.gender || '',
           street: saved.street || remote.street || '',
           city: saved.city || remote.city || '',
           province: saved.province || remote.province || '',
@@ -1231,12 +1232,23 @@
     return digits.endsWith(String(1000000 + serial)) || digits === shortSeed || digits === `63${shortSeed.slice(1)}`;
   }
 
+  function normalizeGender(value) {
+    const raw = String(value || '').trim().toLowerCase();
+    if (!raw) return '';
+    if (raw === 'female' || raw === 'f') return 'Female';
+    if (raw === 'male' || raw === 'm') return 'Male';
+    if (raw === 'prefer not to say' || raw === 'other' || raw === 'unspecified') return 'Prefer not to say';
+    if (value === 'Female' || value === 'Male' || value === 'Prefer not to say') return value;
+    return String(value).trim();
+  }
+
   function workerFromRemote(row) {
     if (!row || typeof row !== 'object') return null;
     const fullName = row.fullName || row.name || [row.first_name, row.last_name].filter(Boolean).join(' ');
     return normalizeWorkerRecord({
       id: String(row.id || ''),
       fullName,
+      gender: normalizeGender(row.gender),
       skills: Array.isArray(row.skills) ? row.skills : [],
       experience: Number(row.experience ?? row.years_experience) || 0,
       status: row.status || (row.is_available === false ? 'Unavailable' : 'Available'),
@@ -1290,6 +1302,7 @@
       w.skills = String(w.skills || '').split(/[;,]/).map((skill) => skill.trim()).filter(Boolean);
     }
     if (!w.fullName) w.fullName = '';
+    w.gender = normalizeGender(w.gender);
     return w;
   }
 
@@ -3442,6 +3455,7 @@
       return `
       <tr>
         <td>${escapeHtml(w.id)}</td><td>${escapeHtml(w.fullName)}</td>
+        <td>${escapeHtml(w.gender || '—')}</td>
         <td class="worker-phone">${escapeHtml(phDisplayNumber(w.contact))}</td>
         <td>${escapeHtml((w.skills || []).slice(0, 3).join(', '))}${(w.skills || []).length > 3 ? '…' : ''}</td>
         <td>${yearCountLabel(w.experience)}</td>
@@ -3449,7 +3463,7 @@
         <td>${depHtml}</td>
       </tr>
       <tr class="worker-status-space">
-        <td colspan="7">
+        <td colspan="8">
           <div class="worker-progress-panel">
             ${workStatusPanel(w)}
             <div class="worker-status-bar">
@@ -4684,6 +4698,7 @@
       id: String(worker.id || ''),
       firestoreId: String(worker.firestoreId || ''),
       fullName: String(worker.fullName || ''),
+      gender: normalizeGender(worker.gender),
       skills: (worker.skills || []).slice(0, 12).map((skill) => String(skill)),
       street: String(worker.street || ''),
       city: String(worker.city || ''),
@@ -4738,6 +4753,8 @@
       if (!w) return;
       document.getElementById('editingWorkerId').value = workerId;
       document.getElementById('workerName').value = w.fullName || '';
+      const gender = document.getElementById('workerGender');
+      if (gender) gender.value = normalizeGender(w.gender) || '';
       document.getElementById('workerContact').value = phLocalDigits(w.contact);
       const cc = document.getElementById('workerCommunityContact');
       const cp = document.getElementById('workerCommunityPhone');
@@ -5729,6 +5746,8 @@
       const fullName = document.getElementById('workerName')?.value?.trim() || '';
       const editId = document.getElementById('editingWorkerId')?.value;
       if (!fullName) return Swal.fire('Required', 'Enter this worker’s full name.', 'warning');
+      const gender = normalizeGender(document.getElementById('workerGender')?.value);
+      if (!gender) return Swal.fire('Required', 'Select this worker’s gender.', 'warning');
       const street = document.getElementById('workerStreet')?.value?.trim() || '';
       const city = document.getElementById('workerCity')?.value?.trim() || '';
       const province = document.getElementById('workerProvince')?.value?.trim() || '';
@@ -5736,6 +5755,7 @@
       const dailyRate = Number(document.getElementById('workerDailyRate')?.value);
       if (!Number.isFinite(dailyRate) || dailyRate <= 0) return Swal.fire('Daily rate', 'Enter this worker’s daily rate.', 'warning');
       const shared = {
+        gender,
         contact: phStoredNumber(document.getElementById('workerContact')?.value),
         street,
         city,

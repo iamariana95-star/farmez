@@ -1079,7 +1079,7 @@
             <div class="chart-card" style="padding:0;overflow:hidden;">
                 <div class="jobs-table-wrap">
                     <table class="jobs-table" id="workerPoolTable">
-                        <thead><tr><th>Worker ID</th><th>Full Name</th><th>Contact</th><th>Skills</th><th>Experience</th><th>Status</th><th>Deployment</th></tr></thead>
+                        <thead><tr><th>Worker ID</th><th>Full Name</th><th>Gender</th><th>Contact</th><th>Skills</th><th>Experience</th><th>Status</th><th>Deployment</th></tr></thead>
                         <tbody id="workerPoolBody"></tbody>
                     </table>
                 </div>
@@ -1377,6 +1377,15 @@
                 <label for="workerName">Full name *</label>
                 <input type="text" id="workerName" required placeholder="Full name">
             </div>
+            <div class="form-group">
+                <label for="workerGender">Gender *</label>
+                <select id="workerGender" required>
+                    <option value="">Select gender</option>
+                    <option value="Female">Female</option>
+                    <option value="Male">Male</option>
+                    <option value="Prefer not to say">Prefer not to say</option>
+                </select>
+            </div>
             <div class="form-group"><label>Contact Number (optional)</label><div class="ph-field"><span>+63</span><input type="tel" id="workerContact" placeholder="9XX XXX XXXX" inputmode="numeric" maxlength="10" autocomplete="tel"></div></div>
             <div class="form-row">
                 <div class="form-group"><label>Street *</label><input type="text" id="workerStreet" required placeholder="Street / purok"></div>
@@ -1433,7 +1442,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/agency-verified-portal.js?v=20261201d"></script>
-    <script src="js/agency-verified-dashboard.boot.js?v=20261120i"></script>
+<script src="js/agency-verified-portal.js?v=20260301d"></script>
+    <script src="js/agency-verified-dashboard.boot.js?v=20260301d"></script>
 </body>
 </html>
