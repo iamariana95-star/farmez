@@ -135,7 +135,7 @@
     });
     flows.forEach((flow) => {
       if (!flow.jobId) return;
-      let job = state.jobs.find((j) => j.id === flow.jobId);
+      let job = state.jobs.find((j) => sameJobId(j.id, flow.jobId));
       if (!job) {
         job = {
           id: flow.jobId,
@@ -558,6 +558,10 @@
     });
   }
 
+  function sameJobId(a, b) {
+    return String(a == null ? '' : a) === String(b == null ? '' : b);
+  }
+
   function dedupeJobs(jobs) {
     const byId = new Map();
     // Later copies win so a freshly posted/updated row replaces a stale twin.
@@ -582,15 +586,28 @@
     return kept;
   }
 
+  function jobStillAwaitingAgencyChoice(job) {
+    const status = String(job?.status || '');
+    return [
+      'Request Posted',
+      'Matched Agencies Found',
+      'Posted',
+      'Matching Agencies',
+      'Agencies Matched',
+      'Draft',
+    ].includes(status);
+  }
+
   function chosenAgencyId(job) {
     if (!job) return null;
     const Flow = flowApi();
     if (Flow) {
       const client = getClientInfo();
       const sent = Flow.getFlowsForClient(client.id, client.name)
-        .filter((flow) => flow.jobId === job.id && flow.flowStatus !== Flow.FLOW.REJECTED);
+        .filter((flow) => sameJobId(flow.jobId, job.id) && flow.flowStatus !== Flow.FLOW.REJECTED);
       if (sent.length) return String(sent[0].agencyId);
     }
+    if (jobStillAwaitingAgencyChoice(job)) return null;
     return job.agencyId ? String(job.agencyId) : null;
   }
 
@@ -1868,7 +1885,7 @@
     const Flow = flowApi();
     if (!Flow || !job) return [];
     const client = getClientInfo();
-    return Flow.getFlowsForClient(client.id, client.name).filter((f) => f.jobId === job.id);
+    return Flow.getFlowsForClient(client.id, client.name).filter((f) => sameJobId(f.jobId, job.id));
   }
 
   function approvedAgenciesLine(job) {
@@ -3348,20 +3365,9 @@
     const body = text.trim();
     if (!agencyId || !body) return;
 
-    if (!state.activeChatFlowId && Flow) {
-      const client = getClientInfo();
-      const matched = Flow.getFlowsForClient(client.id, client.name)
-        .find((flow) => String(flow.agencyId) === String(agencyId));
-      if (matched) state.activeChatFlowId = matched.id;
-    }
-
     if (!state.activeChatFlowId && Flow && state.activeJobId) {
-      const job = state.jobs.find((item) => item.id === state.activeJobId);
-      const agency = getAgency(agencyId);
-      if (job && agency) {
-        const existing = Flow.getFlow(job.id, agencyId) || Flow.createFlowFromJob(job, agency, getClientInfo());
-        state.activeChatFlowId = existing.id;
-      }
+      const existing = Flow.getFlow(state.activeJobId, agencyId);
+      if (existing) state.activeChatFlowId = existing.id;
     }
 
     if (state.activeChatFlowId && Flow) {
@@ -3392,8 +3398,10 @@
   }
 
   function requestAlreadyWithAgency(flow, job, agencyId) {
-    if (flow?.flowStatus) return true;
-    if (job?.agencyId && String(job.agencyId) === String(agencyId || '')) return true;
+    if (flow?.flowStatus && sameJobId(flow.jobId, job?.id)) return true;
+    const chosen = chosenAgencyId(job);
+    if (chosen && String(chosen) === String(agencyId || '')) return true;
+    if (jobStillAwaitingAgencyChoice(job)) return false;
     return /accepted|approved|confirmed|sent|waiting|contract|agreement|deploy|active|progress|completed/i.test(String(job?.status || ''));
   }
 
@@ -3403,7 +3411,6 @@
   }
 
   function submitRequestToAgency(agencyId) {
-    const Flow = flowApi();
     const job = state.activeJobId ? state.jobs.find((j) => j.id === state.activeJobId) : state.jobs.find((j) => !['Job Completed', 'Completed', 'Cancelled', 'Rated / Archived'].includes(j.status));
     if (!job) {
       Swal.fire({ icon: 'warning', title: 'No job posting', text: 'Post a job before sending it to an agency.', confirmButtonColor: '#1f7b3e' });
@@ -3426,6 +3433,24 @@
       });
       return;
     }
+
+    Swal.fire({
+      icon: 'question',
+      title: 'Send this job?',
+      text: `Ranking is only a suggestion. Send "${job.title}" to ${agency.name} so they can accept or decline?`,
+      showCancelButton: true,
+      confirmButtonText: 'Send to this agency',
+      cancelButtonText: 'Keep reviewing',
+      confirmButtonColor: '#1f7b3e',
+    }).then((result) => {
+      if (!result.isConfirmed) return;
+      applyAgencySelection(job, agency, agencyId);
+    });
+  }
+
+  function applyAgencySelection(job, agency, agencyId) {
+    const Flow = flowApi();
+    if (chosenAgencyId(job)) return;
 
     job.status = Flow ? Flow.getClientLabel(Flow.FLOW.REQUEST_SENT) : 'Request Sent to Agency';
     job.agencyId = agency.id || agencyId;
@@ -5218,8 +5243,15 @@
     if (otherAgencies) otherAgencies.hidden = true;
 
     if (subtitleEl) {
-      subtitleEl.textContent = '';
-      subtitleEl.style.display = 'none';
+      if (chosenAgencyId(job)) {
+        subtitleEl.textContent = '';
+        subtitleEl.hidden = true;
+        subtitleEl.style.display = 'none';
+      } else {
+        subtitleEl.textContent = 'Ranked matches only. No agency is selected yet. Review the list, then choose who should receive this job.';
+        subtitleEl.hidden = false;
+        subtitleEl.style.display = '';
+      }
     }
     if (summaryEl) {
       summaryEl.innerHTML = '';
@@ -5769,9 +5801,11 @@
       showRequestPane('matches');
       const postedText = matchNote
         ? `Your job request is saved. ${matchNote}`
-        : 'Your job request is saved. Review the matched agencies next.';
+        : 'Your job request is saved. Review the matched agencies, then select the one you want to send it to.';
       successPopup('Posted', postedText).then(() => {
-        openMatchResultsModal(job, state.matches[job.id]);
+        window.setTimeout(() => {
+          openMatchResultsModal(job, state.matches[job.id]);
+        }, 300);
       });
       renderAll();
     }
