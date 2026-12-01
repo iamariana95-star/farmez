@@ -543,13 +543,28 @@
     return n <= 1 ? Math.round(n * 100) : Math.round(n);
   }
 
+  function jobPostedAt(job) {
+    const raw = job?.datePosted || job?.date_posted || job?.createdAt || job?.created_at || job?.updatedAt || 0;
+    const time = new Date(raw).getTime();
+    return Number.isFinite(time) ? time : 0;
+  }
+
+  function sortJobsNewestFirst(jobs) {
+    return [...(jobs || [])].sort((a, b) => {
+      const diff = jobPostedAt(b) - jobPostedAt(a);
+      if (diff !== 0) return diff;
+      return String(b.id || '').localeCompare(String(a.id || ''));
+    });
+  }
+
   function dedupeJobs(jobs) {
     const byId = new Map();
+    // Later copies win so a freshly posted/updated row replaces a stale twin.
     (jobs || []).forEach((job) => {
-      if (!job?.id || byId.has(job.id)) return;
-      byId.set(job.id, job);
+      if (!job?.id) return;
+      byId.set(String(job.id), job);
     });
-    const unique = [...byId.values()].sort((a, b) => new Date(b.datePosted || 0) - new Date(a.datePosted || 0));
+    const unique = sortJobsNewestFirst([...byId.values()]);
     const seen = new Map();
     const kept = [];
     unique.forEach((job) => {
@@ -557,6 +572,7 @@
         String(job.title || '').trim().toLowerCase(),
         job.startDate || '',
         job.endDate || '',
+        String(job.id || ''),
       ].join('::');
       if (seen.has(print)) return;
       seen.set(print, true);
@@ -2220,7 +2236,8 @@
     const el = document.getElementById('requestsList');
     if (!el) return;
     syncJobStatusFilter();
-    const visibleJobs = dedupeJobs(state.jobs).filter(jobMatchesPostingFilter);
+    // Newest postings stay at the top of Your Job Postings.
+    const visibleJobs = sortJobsNewestFirst(dedupeJobs(state.jobs).filter(jobMatchesPostingFilter));
     const pageSize = 5;
     const total = visibleJobs.length;
     const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -5512,7 +5529,7 @@
   }
 
   function openRequestSummary() {
-    const jobs = dedupeJobs(state.jobs || []);
+    const jobs = sortJobsNewestFirst(dedupeJobs(state.jobs || []));
     const posted = jobs.length
       ? jobs.map((job) => `
         <article class="request-summary-farm">
@@ -5717,10 +5734,12 @@
     }
 
     function finishSubmit(job, matches, matchNote) {
-      state.jobs.unshift(job);
+      job.datePosted = job.datePosted || new Date().toISOString();
+      state.jobs = sortJobsNewestFirst([job, ...(state.jobs || []).filter((item) => String(item.id) !== String(job.id))]);
       state.matches[job.id] = matches || [];
       state.viewingMatchJobId = job.id;
       state.activeJobId = job.id;
+      state.jobPostingPage = 1;
       state.matchShowAll = false;
       state.otherAgencyQuery = '';
       persistAll();
