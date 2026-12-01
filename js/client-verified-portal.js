@@ -4570,7 +4570,17 @@
   }
 
   function localRatings() {
-    try { return JSON.parse(localStorage.getItem('farmez_agency_ratings') || '[]'); } catch (e) { return []; }
+    try {
+      const raw = JSON.parse(localStorage.getItem('farmez_agency_ratings') || '[]');
+      if (Array.isArray(raw)) return raw.filter((item) => item && typeof item === 'object');
+      // Older/corrupt storage sometimes saved an object map instead of an array.
+      if (raw && typeof raw === 'object') {
+        return Object.values(raw).filter((item) => item && typeof item === 'object');
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
   }
 
   function ratingKey(item) {
