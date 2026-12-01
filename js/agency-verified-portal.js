@@ -324,13 +324,34 @@
     return Flow.createFlowFromLegacyRequest(legacy, agencyId, getAgencyDisplayName());
   }
 
+  function requestRecencyTime(record) {
+    const flow = flowApi()?.getFlowById?.(record?.flowId || record?.id);
+    const stamp = record?.updatedAt
+      || record?.createdAt
+      || record?.receivedAt
+      || flow?.updatedAt
+      || flow?.createdAt
+      || record?.startDate
+      || record?.dateNeeded
+      || 0;
+    const time = new Date(stamp).getTime();
+    return Number.isFinite(time) ? time : 0;
+  }
+
+  function sortRequestsNewestFirst(rows) {
+    return [...(rows || [])].sort((a, b) => {
+      const diff = requestRecencyTime(b) - requestRecencyTime(a);
+      if (diff !== 0) return diff;
+      return String(b.flowId || b.id || '').localeCompare(String(a.flowId || a.id || ''));
+    });
+  }
+
   function syncRequestsFromFlow() {
     const Flow = flowApi();
     if (!Flow) return;
     migrateLegacyRequestsToFlow();
     const flows = Flow.getFlowsForAgency(getAgencyDisplayName(), getAgencyId());
-    state.requests = flows.map((f) => Flow.flowToAgencyRequest(f))
-      .sort((a, b) => new Date(b.dateNeeded || 0) - new Date(a.dateNeeded || 0));
+    state.requests = sortRequestsNewestFirst(flows.map((f) => Flow.flowToAgencyRequest(f)));
 
     flows.forEach((f) => {
       if (f.contract) {
@@ -1546,7 +1567,7 @@
   function renderDashboardPreview() {
     const tbody = document.getElementById('dashboardRequestsPreview');
     if (!tbody) return;
-    const rows = state.requests.slice(0, 4);
+    const rows = sortRequestsNewestFirst(state.requests).slice(0, 4);
     tbody.innerHTML = rows.length ? rows.map((r) => `
       <tr class="confirm-row" role="button" tabindex="0" data-action="view-request" data-id="${escapeHtml(r.flowId || r.id)}">
       <td>${escapeHtml(r.clientName)}</td><td>${escapeHtml(r.jobTitle)}</td><td>${r.workersNeeded}</td>
@@ -1650,12 +1671,7 @@
       });
     }
     rows = applyTabFilters(rows, 'clientRequests', (r) => r.dateNeeded, (r) => r.clientName || r.jobTitle);
-    rows = rows.slice().sort((a, b) => {
-      const ta = new Date(a.receivedAt || a.updatedAt || a.startDate || a.dateNeeded || 0).getTime();
-      const tb = new Date(b.receivedAt || b.updatedAt || b.startDate || b.dateNeeded || 0).getTime();
-      if (Number.isFinite(tb) && Number.isFinite(ta) && tb !== ta) return tb - ta;
-      return String(b.flowId || b.id || '').localeCompare(String(a.flowId || a.id || ''));
-    });
+    rows = sortRequestsNewestFirst(rows);
     tbody.innerHTML = rows.length ? rows.map((r) => `
       <tr class="confirm-row" role="button" tabindex="0" aria-label="Review ${escapeHtml(r.clientName)} request" data-action="view-request" data-id="${escapeHtml(r.flowId || r.id)}">
         <td>${escapeHtml(shortRequestCode(r))}</td><td>${escapeHtml(r.clientName)}</td><td>${escapeHtml(r.jobTitle)}${alsoAssignedNote(r)}</td>

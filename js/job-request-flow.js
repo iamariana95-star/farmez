@@ -973,6 +973,8 @@
       startTime: flow.startTime || '',
       endTime: flow.endTime || '',
       receivedAt: flow.createdAt || flow.updatedAt || '',
+      createdAt: flow.createdAt || '',
+      updatedAt: flow.updatedAt || '',
       durationWeeks: flow.durationWeeks,
       status: getAgencyLabel(flow.flowStatus, flow.underReview),
       flowStatus: flow.flowStatus,
