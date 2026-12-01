@@ -5310,13 +5310,19 @@
     }
     if (label) {
       label.textContent = number === 1
-        ? 'Farm 1. Add another farm opens this same form again.'
-        : `You are on job posting ${number} of ${count}. Fill this out from the top. Previous farm takes you back.`;
+        ? 'Farm 1. Add another farm opens this same form again. Cancel closes this posting.'
+        : `You are on farm ${number} of ${count}. Previous farm goes back. Cancel removes this farm.`;
     }
     const previous = document.getElementById('previousFarmBtn');
     if (previous) previous.hidden = farmStepIndex <= 0;
     const addBtn = document.getElementById('addFarmSiteBtn');
     if (addBtn) addBtn.hidden = farmDrafts.length >= 3;
+    const cancelBtn = document.getElementById('cancelFarmBtn');
+    if (cancelBtn) {
+      cancelBtn.innerHTML = farmStepIndex > 0
+        ? '<i class="fas fa-times"></i> Cancel this farm'
+        : '<i class="fas fa-times"></i> Cancel';
+    }
   }
 
   function saveCurrentFarmDraft() {
@@ -5481,8 +5487,41 @@
     requestAnimationFrame(scrollJobPostingToTop);
   }
 
+  function closeJobPostingModal() {
+    const modal = document.getElementById('postJobModal');
+    if (modal) modal.style.display = 'none';
+    closeRequestSummary();
+    farmStepIndex = 0;
+    farmDrafts = [];
+    document.getElementById('jobRequestForm')?.reset();
+    state.selectedSkills = [];
+    const otherWork = document.getElementById('workTypeOther');
+    if (otherWork) otherWork.value = '';
+    renderFarmSites();
+    renderSkillTags();
+  }
+
   function removeFarmSiteRow() {
-    return null;
+    if (!farmDrafts.length) {
+      closeJobPostingModal();
+      return;
+    }
+    if (farmDrafts.length === 1 || farmStepIndex <= 0) {
+      closeJobPostingModal();
+      return;
+    }
+    farmDrafts.splice(farmStepIndex, 1);
+    farmStepIndex = Math.max(0, Math.min(farmStepIndex - 1, farmDrafts.length - 1));
+    writeJobFormDraft(farmDrafts[farmStepIndex]);
+    requestAnimationFrame(scrollJobPostingToTop);
+  }
+
+  function cancelJobPostingStep() {
+    if (farmStepIndex > 0) {
+      removeFarmSiteRow();
+      return;
+    }
+    closeJobPostingModal();
   }
 
   function handleJobFormSubmit(e) {
@@ -6411,6 +6450,7 @@
     });
     document.getElementById('addFarmSiteBtn')?.addEventListener('click', addFarmSiteRow);
     document.getElementById('previousFarmBtn')?.addEventListener('click', () => showFarmStep(farmStepIndex - 1));
+    document.getElementById('cancelFarmBtn')?.addEventListener('click', cancelJobPostingStep);
     document.getElementById('viewRequestBtn')?.addEventListener('click', openRequestSummary);
     document.getElementById('viewFarmRequestBtn')?.addEventListener('click', openRequestSummary);
     document.getElementById('closeViewRequestBtn')?.addEventListener('click', closeRequestSummary);
