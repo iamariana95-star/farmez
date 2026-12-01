@@ -3416,8 +3416,15 @@
 
     let flow = null;
     if (Flow) {
-      flow = Flow.createFlowFromJob(job, agency, getClientInfo());
+      flow = Flow.createFlowFromJob(job, agency, getClientInfo(), { flowStatus: Flow.FLOW.REQUEST_SENT });
+      if (flow && (flow.flowStatus === Flow.FLOW.MATCHED || flow.flowStatus === Flow.FLOW.REQUEST_POSTED)) {
+        flow = Flow.setFlowStatus(flow, Flow.FLOW.REQUEST_SENT, { underReview: false });
+      }
       Flow.addMessage(flow, 'client', `[Job Request Submitted]\nTitle: ${job.title}\nType of work: ${job.workType}\nWorkers: ${job.workersNeeded}\nFarms: ${farmSitesSummary(job.farmSites || job.farms) || job.location}\nDistribution: ${job.workerDistributionMode || 'per_farm_quota'}\nDaily rate: ${formatPeso(job.hourlyRate)}\nYears of experience: ${experienceLabel(job.experienceYears)}\nSkills: ${(job.skills || []).join(', ')}`);
+      if (typeof Flow.publishMatchedFlows === 'function') {
+        const otherMatches = (state.matches[job.id] || []).filter((row) => String(row.id || row.agencyId) !== String(agency.id || agencyId));
+        Flow.publishMatchedFlows(job, otherMatches, getClientInfo());
+      }
       if (window.farmezAPI?.updateLaborRequest && job.id) {
         window.farmezAPI.updateLaborRequest(job.id, {
           selected_agency_id: String(agency.id || agencyId),
@@ -3427,6 +3434,9 @@
       state.activeChatFlowId = flow.id;
       const chatKey = Flow.chatKey(job.id, agency.id || agencyId);
       state.chats[chatKey] = flow.messages;
+      if (typeof Flow.whenPersisted === 'function') {
+        Flow.whenPersisted().catch(() => false);
+      }
     } else {
       if (!state.chats[agencyId]) state.chats[agencyId] = [];
       state.chats[agencyId].push({
@@ -5860,6 +5870,11 @@
         setIdleLoader(false);
         finishSubmit(job, localMatches, null);
 
+        const Flow = flowApi();
+        if (Flow?.publishMatchedFlows && Array.isArray(localMatches) && localMatches.length) {
+          Flow.publishMatchedFlows(job, localMatches, getClientInfo());
+        }
+
         if (typeof farmezAPI.matchRequestToAgencies === 'function') {
           farmezAPI.matchRequestToAgencies(
             requestId,
@@ -5877,8 +5892,11 @@
               verified: true,
               fromFirebase: true,
             }));
-            const posted = state.jobs.find((item) => item.id === requestId);
+            const posted = state.jobs.find((item) => item.id === requestId) || job;
             if (posted) posted.status = 'Matched Agencies Found';
+            if (Flow?.publishMatchedFlows) {
+              Flow.publishMatchedFlows(posted, state.matches[requestId], getClientInfo());
+            }
             persistAll();
             renderAll();
             if (document.getElementById('matchResultsModal')?.style.display === 'flex' && state.viewingMatchJobId === requestId) {

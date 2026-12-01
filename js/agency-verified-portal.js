@@ -569,10 +569,13 @@
   function getAgencyId() {
     try {
       const a = JSON.parse(localStorage.getItem('farmez_agency') || localStorage.getItem('farmez_current_agency') || '{}');
-      return a.id ? String(a.id) : null;
-    } catch (e) {
-      return null;
-    }
+      if (a.id) return String(a.id);
+    } catch (e) { /* fall through */ }
+    try {
+      const user = JSON.parse(localStorage.getItem('farmez_user') || '{}');
+      if (user.id && (user.role === 'agency' || user.agency_name || user.agencyName)) return String(user.id);
+    } catch (e) { /* ignore */ }
+    return null;
   }
 
   function isAgencyVerified() {
@@ -1704,6 +1707,7 @@
     const btn = (act, label, cls) => `<button type="button" class="btn-outline-sm${cls ? ' ' + cls : ''}" data-action="${act}" data-id="${detailId}">${label}</button>`;
     let actionHtml = btn('chat-request', 'Chat with Client');
 
+    const isMatchedOnly = fs === F?.MATCHED || fs === F?.REQUEST_POSTED || r.status === 'Matched Job';
     const isIncoming = fs === F?.REQUEST_SENT || fs === F?.WAITING || ['New Request', 'Under Review', 'Waiting'].includes(r.status);
     const isOfferConfirmed = fs === F?.OFFER_CONFIRMED;
     const isWorkersConfirmed = fs === F?.WORKERS_CONFIRMED;
@@ -1715,6 +1719,9 @@
     const canDeploy = agencyCanDeployFlow(flow) && !isCompleted;
     const isExtPending = fs === F?.EXTENSION_PENDING || /extension pending/i.test(r.status || '');
 
+    if (isMatchedOnly) {
+      actionHtml += '<p style="margin:0;font-size:12px;color:#6f9a7c;">Matched to your agency. Actions unlock after the client sends this job to you.</p>';
+    }
     if (isIncoming) {
       actionHtml += btn('approve-request', 'Confirm request', 'btn-accept') + btn('decline-request', 'Decline');
     }

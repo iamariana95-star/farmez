@@ -72,6 +72,8 @@
   };
 
   const AGENCY_LABELS = {
+    [FLOW.REQUEST_POSTED]: 'Matched Job',
+    [FLOW.MATCHED]: 'Matched Job',
     [FLOW.REQUEST_SENT]: 'New Request',
     [FLOW.WAITING]: 'Waiting',
     [FLOW.OFFER_PENDING]: 'Offer Pending',
@@ -91,8 +93,8 @@
   };
 
   const AGENCY_FILTER_MAP = {
-    new: [FLOW.REQUEST_SENT],
-    pending: [FLOW.REQUEST_SENT],
+    new: [FLOW.REQUEST_POSTED, FLOW.MATCHED, FLOW.REQUEST_SENT],
+    pending: [FLOW.REQUEST_POSTED, FLOW.MATCHED, FLOW.REQUEST_SENT],
     accepted: [FLOW.AGENCY_APPROVED, FLOW.OFFER_PENDING, FLOW.OFFER_CONFIRMED, FLOW.WORKERS_CONFIRMED, FLOW.CONTRACT_PENDING, FLOW.REVISION_REQUESTED, FLOW.AGREEMENT_CONFIRMED],
     rejected: [FLOW.REJECTED],
     'in progress': [FLOW.WORKERS_DEPLOYED, FLOW.JOB_IN_PROGRESS, FLOW.EXTENSION_PENDING, FLOW.CONTRACT_PENDING, FLOW.REVISION_REQUESTED, FLOW.AGREEMENT_CONFIRMED],
@@ -776,10 +778,19 @@
     return record;
   }
 
-  function createFlowFromJob(job, agency, clientInfo) {
-    const agencyId = String(agency.id);
+  function createFlowFromJob(job, agency, clientInfo, options) {
+    const agencyId = String(agency.id || agency.agencyId || '');
+    if (!job?.id || !agencyId) return null;
+    const wantedStatus = (options && options.flowStatus) || FLOW.REQUEST_SENT;
     const existing = getFlow(job.id, agencyId);
-    if (existing) return existing;
+    if (existing) {
+      const openMatch = existing.flowStatus === FLOW.MATCHED || existing.flowStatus === FLOW.REQUEST_POSTED;
+      if (openMatch && wantedStatus === FLOW.REQUEST_SENT) {
+        existing.agencyName = agency.name || agency.agencyName || existing.agencyName;
+        return setFlowStatus(existing, FLOW.REQUEST_SENT, { underReview: false });
+      }
+      return existing;
+    }
 
     const client = clientInfo || {};
     const record = {
@@ -789,7 +800,7 @@
       agencyName: agency.name || agency.agencyName || 'Agency',
       clientId: client.id || null,
       clientName: client.name || client.fullName || 'Client',
-      flowStatus: FLOW.REQUEST_SENT,
+      flowStatus: wantedStatus,
       underReview: false,
       declineReason: null,
       jobTitle: job.title,
@@ -1960,9 +1971,25 @@
       return flow.flowStatus === FLOW.WAITING || (flow.flowStatus === FLOW.REQUEST_SENT && flow.underReview);
     }
     if (filterKey.toLowerCase() === 'new') {
-      return flow.flowStatus === FLOW.REQUEST_SENT && !flow.underReview;
+      return flow.flowStatus === FLOW.MATCHED
+        || flow.flowStatus === FLOW.REQUEST_POSTED
+        || (flow.flowStatus === FLOW.REQUEST_SENT && !flow.underReview);
     }
     return keys.includes(flow.flowStatus);
+  }
+
+  function publishMatchedFlows(job, matches, clientInfo) {
+    if (!job?.id || !Array.isArray(matches) || !matches.length) return [];
+    const client = clientInfo || {};
+    return matches.map((row) => {
+      const agencyId = String(row.id || row.agencyId || row.agency_id || '').trim();
+      if (!agencyId || agencyId.length < 8) return null;
+      const agency = {
+        id: agencyId,
+        name: row.name || row.agencyName || row.agency_name || 'Matched Agency',
+      };
+      return createFlowFromJob(job, agency, client, { flowStatus: FLOW.MATCHED });
+    }).filter(Boolean);
   }
 
   global.JobRequestFlow = {
@@ -2005,6 +2032,7 @@
     createFlowFromLegacyRequest,
     upsertFlow,
     createFlowFromJob,
+    publishMatchedFlows,
     setFlowStatus,
     addMessage,
     removeMessage,

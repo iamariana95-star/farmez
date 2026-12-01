@@ -67,7 +67,16 @@ service cloud.firestore {
     match /labor_requests/{requestId} {
       allow read: if isAdmin()
         || (isSignedIn() && resource.data.client_id == request.auth.uid)
-        || (isSignedIn() && resource.data.selected_agency_id == request.auth.uid);
+        || (isSignedIn() && resource.data.selected_agency_id == request.auth.uid)
+        || (isSignedIn()
+            && exists(/databases/$(database)/documents/agencies/$(request.auth.uid))
+            && get(/databases/$(database)/documents/agencies/$(request.auth.uid)).data.is_verified == true
+            && resource.data.status in [
+              'Matching Agencies',
+              'Agencies Matched',
+              'Matched Agencies Found',
+              'Request Sent to Agency'
+            ]);
       allow create: if isSignedIn()
         && request.resource.data.client_id == request.auth.uid;
       allow update: if isAdmin()
