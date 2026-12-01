@@ -55,6 +55,7 @@
     requestPane: 'postings',
     postingStatusTab: 'all',
     jobPostingPage: 1,
+    attendanceDateByFlow: {},
     useDatabase: false,
     myAgencyTab: 'active',
     myAgencyDetailId: '',
@@ -6170,15 +6171,54 @@
 
   function normalizeAttendance(value) {
     const raw = String(value || '').trim().toLowerCase();
-    if (raw === 'present' || raw === 'absent' || raw === 'late') return raw;
+    if (raw === 'present') return 'present';
+    if (raw === 'absent') return 'absent';
+    if (raw === 'excuse' || raw === 'excused' || raw === 'late') return 'excuse';
     return '';
   }
 
   function attendanceLabel(mark) {
     if (mark === 'present') return 'Present';
     if (mark === 'absent') return 'Absent';
-    if (mark === 'late') return 'Late';
-    return '—';
+    if (mark === 'excuse') return 'Excuse';
+    return 'Attendance';
+  }
+
+  function jobAttendanceBounds(flow) {
+    const start = String(flow?.startDate || flow?.dateNeeded || '').slice(0, 10);
+    const end = String(flow?.endDate || flow?.deployment?.endDate || start).slice(0, 10);
+    return { start, end: end || start };
+  }
+
+  function clampAttendanceDate(flow, value) {
+    const { start, end } = jobAttendanceBounds(flow);
+    let date = String(value || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) date = localDateKey();
+    if (start && date < start) date = start;
+    if (end && date > end) date = end;
+    return date;
+  }
+
+  function defaultAttendanceDate(flow) {
+    const { start, end } = jobAttendanceBounds(flow);
+    const today = localDateKey();
+    if (start && end) {
+      if (today >= start && today <= end) return today;
+      if (today < start) return start;
+      return end;
+    }
+    return today;
+  }
+
+  function attendanceDateForFlow(flow) {
+    if (!flow?.id) return localDateKey();
+    if (!state.attendanceDateByFlow || typeof state.attendanceDateByFlow !== 'object') {
+      state.attendanceDateByFlow = {};
+    }
+    const key = String(flow.id);
+    const next = clampAttendanceDate(flow, state.attendanceDateByFlow[key] || defaultAttendanceDate(flow));
+    state.attendanceDateByFlow[key] = next;
+    return next;
   }
 
   function clientWorkStatus(flow, person) {
@@ -6198,18 +6238,18 @@
     return 'Pending';
   }
 
-  function clientAttendance(person) {
-    const today = localDateKey();
+  function clientAttendance(person, date) {
+    const day = String(date || localDateKey()).slice(0, 10);
     const savedStamp = person?.workAttendance;
-    if (savedStamp && savedStamp.date === today) {
+    if (savedStamp && savedStamp.date === day) {
       const mark = normalizeAttendance(savedStamp.mark);
       if (mark) return mark;
     }
     const logs = Array.isArray(person?.dailyLog) ? person.dailyLog : [];
-    const entry = logs.find((item) => item && item.date === today);
+    const entry = logs.find((item) => item && item.date === day);
     const fromLog = normalizeAttendance(entry?.attendance);
     if (fromLog) return fromLog;
-    if (person?.trackAttendanceDate === today) {
+    if (person?.trackAttendanceDate === day) {
       const mark = normalizeAttendance(person.trackAttendance);
       if (mark) return mark;
     }
@@ -6222,7 +6262,7 @@
   }
 
   function attendancePill(mark) {
-    if (!mark) return '<span class="work-note">Not marked</span>';
+    if (!mark) return '<span class="work-note">Attendance</span>';
     return `<span class="work-pill attend-${mark}">${escapeHtml(attendanceLabel(mark))}</span>`;
   }
 
@@ -6236,19 +6276,37 @@
     return list.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
   }
 
-  function attendanceSwitch(flowId, workerId, mark, name) {
+  function attendanceSwitch(flowId, workerId, mark, name, date) {
     const fid = escapeHtml(flowId || '');
     const id = escapeHtml(workerId || '');
+    const day = escapeHtml(date || '');
     const who = escapeHtml(name || 'this worker');
-    return `<div class="attendance-switch" role="group" aria-label="Today's attendance for ${who}">${['present', 'absent', 'late'].map((value) => `<button type="button" class="attendance-choice${mark === value ? ' is-on' : ''}" data-action="set-attendance" data-flow-id="${fid}" data-worker-id="${id}" data-mark="${value}">${attendanceLabel(value)}</button>`).join('')}</div>`;
+    return `<div class="attendance-switch" role="group" aria-label="Attendance for ${who} on ${day}">${['present', 'absent', 'excuse'].map((value) => `<button type="button" class="attendance-choice${mark === value ? ' is-on' : ''}" data-action="set-attendance" data-flow-id="${fid}" data-worker-id="${id}" data-date="${day}" data-mark="${value}">${attendanceLabel(value)}</button>`).join('')}</div>`;
   }
 
-  function setClientAttendance(flowId, workerId, mark) {
+  function attendanceDateBarHtml(flow) {
+    const bounds = jobAttendanceBounds(flow);
+    const selected = attendanceDateForFlow(flow);
+    const minAttr = bounds.start ? ` min="${escapeHtml(bounds.start)}"` : '';
+    const maxAttr = bounds.end ? ` max="${escapeHtml(bounds.end)}"` : '';
+    const rangeText = bounds.start
+      ? `${formatDay(bounds.start)} – ${formatDay(bounds.end || bounds.start)}`
+      : 'job dates';
+    return `<div class="attendance-date-bar">
+      <label>Attendance date
+        <input type="date" data-action="attendance-date" data-flow-id="${escapeHtml(flow.id)}"${minAttr}${maxAttr} value="${escapeHtml(selected)}">
+      </label>
+      <p class="attendance-date-hint">Mark Present, Absent, or Excuse for the selected date. Allowed range: ${escapeHtml(rangeText)}.</p>
+    </div>`;
+  }
+
+  function setClientAttendance(flowId, workerId, mark, dateValue) {
     const Flow = flowApi();
     const flow = Flow?.getFlowById(flowId);
     const normalized = normalizeAttendance(mark);
     if (!flow?.deployment || !normalized || !workerId) return;
-    const today = localDateKey();
+    const day = clampAttendanceDate(flow, dateValue || attendanceDateForFlow(flow));
+    state.attendanceDateByFlow[String(flow.id)] = day;
     if (!Array.isArray(flow.deployment.workerTracks)) flow.deployment.workerTracks = [];
     let row = flow.deployment.workerTracks.find((item) => String(item.workerId) === String(workerId));
     const people = workersForFlow(flow);
@@ -6268,9 +6326,9 @@
       flow.deployment.workerTracks.push(row);
     }
     row.attendance = normalized;
-    row.attendanceDate = today;
+    row.attendanceDate = day;
     row.dailyLog = upsertDailyLog(row.dailyLog, {
-      date: today,
+      date: day,
       attendance: normalized,
       place: row.place || '',
       note: row.note || '',
@@ -6284,7 +6342,7 @@
         'agency',
         flow.agencyId,
         'Attendance updated',
-        `${getClientInfo().name || 'Client'} marked ${row.name || 'a worker'} as ${attendanceLabel(normalized)} on "${flow.jobTitle || 'the job'}".`,
+        `${getClientInfo().name || 'Client'} marked ${row.name || 'a worker'} as ${attendanceLabel(normalized)} for ${day} on "${flow.jobTitle || 'the job'}".`,
         flow.jobId
       );
     }
@@ -6352,15 +6410,16 @@
     return `+63 ${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
   }
 
-  function crewRowHtml(flow, job, worker) {
+  function crewRowHtml(flow, job, worker, attendanceDate) {
     const status = clientWorkStatus(flow, worker);
-    const mark = clientAttendance(worker);
+    const day = attendanceDate || attendanceDateForFlow(flow);
+    const mark = clientAttendance(worker, day);
     const canMark = ['Deployed', 'In progress'].includes(status);
     const note = String(worker.note || worker.reason || '').trim();
     const noteHtml = note && !/^\d+\s*%/.test(note) ? `<p class="work-note">${escapeHtml(note)}</p>` : '';
     const farmLabel = worker.siteName || worker.place || workerPlace(worker, flow, job) || '—';
     const attendanceHtml = canMark
-      ? `<div class="attendance-row"><span>Today</span>${attendanceSwitch(flow.id, worker.id, mark, worker.name)}</div>${noteHtml}`
+      ? `<div class="attendance-row"><span>${escapeHtml(formatDay(day))}</span>${attendanceSwitch(flow.id, worker.id, mark, worker.name, day)}</div>${noteHtml}`
       : `${attendancePill(mark)}${noteHtml}`;
     return `<tr>
       <td>${escapeHtml(worker.name)}</td>
@@ -6437,13 +6496,14 @@
       const completeButton = canComplete
         ? `<button type="button" class="btn-outline-sm" data-action="mark-job-complete" data-flow-id="${escapeHtml(flow.id)}">Mark completed</button>`
         : '';
+      const attendanceDate = attendanceDateForFlow(flow);
       const groups = crewGroupsByFarm(flow, people);
       const tables = groups.map((group) => {
         const body = group.people.length
-          ? group.people.map((worker) => crewRowHtml(flow, job, worker)).join('')
+          ? group.people.map((worker) => crewRowHtml(flow, job, worker, attendanceDate)).join('')
           : `<tr><td colspan="13">No workers assigned to ${escapeHtml(group.title)} yet.</td></tr>`;
         return `<h4 style="margin:0 18px 8px;color:#0f4b2b;">${escapeHtml(group.title)}${group.meta ? ` <span style="font-weight:500;color:#6f9a7c;font-size:13px;">${escapeHtml(group.meta)}</span>` : ''}</h4>
-          <div class="jobs-table-wrap" style="margin-bottom:14px;"><table class="jobs-table crew-table"><thead><tr><th>Worker</th><th>Contact</th><th>ID</th><th>Skills</th><th>Farm</th><th>Location</th><th>Progress</th><th>From</th><th>To</th><th>Clock in</th><th>Clock out</th><th>Work status</th><th>Today</th></tr></thead><tbody>${body}</tbody></table></div>`;
+          <div class="jobs-table-wrap" style="margin-bottom:14px;"><table class="jobs-table crew-table"><thead><tr><th>Worker</th><th>Contact</th><th>ID</th><th>Skills</th><th>Farm</th><th>Location</th><th>Progress</th><th>From</th><th>To</th><th>Clock in</th><th>Clock out</th><th>Work status</th><th>Attendance</th></tr></thead><tbody>${body}</tbody></table></div>`;
       }).join('');
       const rawLabel = Flow.getClientLabel ? Flow.getClientLabel(flow.flowStatus) : (flow.flowStatus || '');
       const label = rawLabel === flow.flowStatus
@@ -6458,6 +6518,7 @@
           <div style="display:flex;gap:8px;margin:0 0 12px;flex-wrap:wrap;">${completeButton}${payButton || ''}</div>
         </div>
         <div style="padding:0 18px 12px;">${farmProgressBoardHtml(flow, job, { activityLimit: 3 })}</div>
+        ${people.length ? attendanceDateBarHtml(flow) : ''}
         ${tables}
       </div>`;
     }).join('');
@@ -6904,6 +6965,20 @@
       }
     });
 
+    document.body.addEventListener('change', (e) => {
+      const input = e.target.closest('[data-action="attendance-date"]');
+      if (!input) return;
+      const flowId = input.dataset.flowId;
+      if (!flowId) return;
+      if (!state.attendanceDateByFlow || typeof state.attendanceDateByFlow !== 'object') state.attendanceDateByFlow = {};
+      const Flow = flowApi();
+      const flow = Flow?.getFlowById(flowId);
+      state.attendanceDateByFlow[String(flowId)] = clampAttendanceDate(flow, input.value);
+      const mount = document.getElementById('matchedCrewList');
+      if (mount) mount.removeAttribute('data-crew');
+      renderMatchedCrew();
+    });
+
     document.body.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
@@ -6932,7 +7007,7 @@
         openRateAgency(agencyId, btn.dataset.agencyName, rateJob);
       }
       if (action === 'set-attendance') {
-        setClientAttendance(btn.dataset.flowId, btn.dataset.workerId, btn.dataset.mark);
+        setClientAttendance(btn.dataset.flowId, btn.dataset.workerId, btn.dataset.mark, btn.dataset.date);
         return;
       }
       if (action === 'worker-skills') {

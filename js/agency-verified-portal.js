@@ -1656,9 +1656,10 @@
         <td>${escapeHtml(r.workType)}</td><td>${locationHtml(r)}</td><td>${r.workersNeeded}</td>
         <td>${formatPesoRate(r.hourlyRate)}</td><td>${formatDate(r.startDate || r.dateNeeded)}</td><td>${formatDate(r.endDate) || '—'}</td>
         <td><span class="status-badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span>${r.flowStatus && flowApi()?.lifecycleLabel ? `<div style="font-size:11px;color:#1f7b3e;margin-top:4px;">${escapeHtml(flowApi().lifecycleLabel(r.flowStatus))}</div>` : ''}</td>
+        <td>${requestAttendanceSummaryHtml(r)}</td>
         <td class="action-cell">${jobPostingActions(r)}</td>
       </tr>`).join('')
-      : '<tr><td colspan="11" class="empty-cell">No client requests for this filter.</td></tr>';
+      : '<tr><td colspan="12" class="empty-cell">No client requests for this filter.</td></tr>';
     fillCityLabels(tbody);
   }
 
@@ -1972,7 +1973,7 @@
       const note = monitorNote(item.worker, item.track);
       return `<div class="job-progress-worker">
         <div><strong>${escapeHtml(name)}</strong>${workPill(item.stateLabel)}${item.reason ? `<span class="work-note">${escapeHtml(item.reason)}</span>` : ''}${note && note !== item.reason ? `<span class="work-note">${escapeHtml(note)}</span>` : ''}</div>
-        ${attendanceReadonly(item.worker, item.track, item.stateLabel)}
+        ${attendanceReadonly(item.worker, item.track, item.stateLabel, flow)}
         ${sick}
       </div>`;
     }).join('') || '<p class="match-worker-empty">No workers are on this job yet.</p>';
@@ -2681,15 +2682,84 @@
     const raw = String(value || '').trim().toLowerCase();
     if (raw === 'present') return 'present';
     if (raw === 'absent') return 'absent';
-    if (raw === 'late') return 'late';
+    if (raw === 'excuse' || raw === 'excused' || raw === 'late') return 'excuse';
     return '';
   }
 
   function attendanceLabel(mark) {
     if (mark === 'present') return 'Present';
     if (mark === 'absent') return 'Absent';
-    if (mark === 'late') return 'Late';
-    return '';
+    if (mark === 'excuse') return 'Excuse';
+    return 'Attendance';
+  }
+
+  function jobAttendanceBounds(flow) {
+    const start = String(flow?.startDate || flow?.dateNeeded || '').slice(0, 10);
+    const end = String(flow?.endDate || flow?.deployment?.endDate || start).slice(0, 10);
+    return { start, end: end || start };
+  }
+
+  function attendanceDateForFlow(flow) {
+    const { start, end } = jobAttendanceBounds(flow);
+    const today = localDateKey();
+    if (start && end) {
+      if (today >= start && today <= end) return today;
+      if (today < start) return start;
+      return end;
+    }
+    return today;
+  }
+
+  function attendanceMarkForDate(worker, track, date) {
+    const day = String(date || localDateKey()).slice(0, 10);
+    if (worker?.workAttendance?.date === day) {
+      const mark = normalizeAttendance(worker.workAttendance.mark);
+      if (mark) return mark;
+    }
+    if (worker?.deployment?.attendance?.date === day) {
+      const mark = normalizeAttendance(worker.deployment.attendance.mark);
+      if (mark) return mark;
+    }
+    if (track?.attendanceDate === day) {
+      const mark = normalizeAttendance(track.attendance);
+      if (mark) return mark;
+    }
+    return attendanceFromLog(track?.dailyLog, day)
+      || attendanceFromLog(worker?.deployment?.dailyLog, day)
+      || attendanceFromLog(dailyLogForWorker(worker), day);
+  }
+
+  function requestAttendanceSummaryHtml(record) {
+    const flow = resolveRequestFlow(record?.flowId || record?.id, false);
+    if (!flowHasCrew(flow)) return '<span class="work-note">No crew yet</span>';
+    const day = attendanceDateForFlow(flow);
+    const tracks = Array.isArray(flow?.deployment?.workerTracks) ? flow.deployment.workerTracks : [];
+    const ids = new Set((flow?.deployment?.workerIds || []).map(String).filter(Boolean));
+    tracks.forEach((row) => { if (row?.workerId) ids.add(String(row.workerId)); });
+    let present = 0;
+    let absent = 0;
+    let excuse = 0;
+    let unmarked = 0;
+    ids.forEach((id) => {
+      const worker = findWorkerById(id);
+      const track = tracks.find((row) => String(row.workerId) === String(id)) || null;
+      const mark = attendanceMarkForDate(worker, track, day);
+      if (mark === 'present') present += 1;
+      else if (mark === 'absent') absent += 1;
+      else if (mark === 'excuse') excuse += 1;
+      else unmarked += 1;
+    });
+    const total = ids.size;
+    const marked = total - unmarked;
+    if (!marked) {
+      return `<span class="work-note">Attendance</span><div style="font-size:11px;color:#6f9a7c;margin-top:4px;">${escapeHtml(formatDate(day))} · 0/${total} marked</div>`;
+    }
+    return `<div style="display:flex;flex-wrap:wrap;gap:4px;">
+      ${present ? `<span class="work-pill attend-present">${present} Present</span>` : ''}
+      ${absent ? `<span class="work-pill attend-absent">${absent} Absent</span>` : ''}
+      ${excuse ? `<span class="work-pill attend-excuse">${excuse} Excuse</span>` : ''}
+      ${unmarked ? `<span class="work-note">${unmarked} open</span>` : ''}
+    </div><div style="font-size:11px;color:#6f9a7c;margin-top:4px;">${escapeHtml(formatDate(day))}</div>`;
   }
 
   function trackLooksUnavailable(track) {
@@ -2728,27 +2798,14 @@
     return normalizeAttendance(entry?.attendance);
   }
 
-  function storedAttendance(worker, track) {
-    const today = localDateKey();
-    if (worker?.workAttendance?.date === today) {
-      const mark = normalizeAttendance(worker.workAttendance.mark);
-      if (mark) return mark;
-    }
-    if (worker?.deployment?.attendance?.date === today) {
-      const mark = normalizeAttendance(worker.deployment.attendance.mark);
-      if (mark) return mark;
-    }
-    if (track?.attendanceDate === today) {
-      const mark = normalizeAttendance(track.attendance);
-      if (mark) return mark;
-    }
-    return attendanceFromLog(track?.dailyLog, today)
-      || attendanceFromLog(worker?.deployment?.dailyLog, today)
-      || attendanceFromLog(dailyLogForWorker(worker), today);
+  function storedAttendance(worker, track, date) {
+    return attendanceMarkForDate(worker, track, date || attendanceDateForFlow(
+      worker?.deployment?.flowId ? resolveRequestFlow(worker.deployment.flowId, false) : null
+    ));
   }
 
-  function shownAttendance(worker, track) {
-    return storedAttendance(worker, track) || '';
+  function shownAttendance(worker, track, date) {
+    return storedAttendance(worker, track, date) || '';
   }
 
   function workPill(label) {
@@ -2757,15 +2814,17 @@
   }
 
   function attendancePill(mark) {
-    if (!mark) return '<span class="work-note">Not marked</span>';
+    if (!mark) return '<span class="work-note">Attendance</span>';
     return `<span class="work-pill attend-${mark}">${escapeHtml(attendanceLabel(mark))}</span>`;
   }
 
-  function attendanceReadonly(worker, track, status) {
+  function attendanceReadonly(worker, track, status, flow) {
     const onJob = !!status && status !== 'Inactive';
     if (!onJob) return '<p class="harvest-cap">Attendance appears after this worker is deployed.</p>';
-    const mark = shownAttendance(worker, track);
-    return `<div class="attendance-row"><span>Today</span>${attendancePill(mark)}</div><p class="work-note">Marked by the client on Assigned Workers.</p>`;
+    const linked = flow || (worker?.deployment?.flowId ? resolveRequestFlow(worker.deployment.flowId, false) : null);
+    const day = attendanceDateForFlow(linked);
+    const mark = shownAttendance(worker, track, day);
+    return `<div class="attendance-row"><span>${escapeHtml(formatDate(day))}</span>${attendancePill(mark)}</div><p class="work-note">Marked by the client on Assigned Workers (within job start–end dates).</p>`;
   }
 
   function monitorNote(worker, track) {
@@ -2829,12 +2888,12 @@
 
   function collectTodayAttendanceRows() {
     const Flow = flowApi();
-    const today = localDateKey();
     const flows = Flow?.getFlowsForAgency ? Flow.getFlowsForAgency(getAgencyDisplayName(), getAgencyId()) : [];
     const rows = [];
     (flows || []).forEach((flow) => {
       const status = String(flow?.flowStatus || '');
       if (!['workers_deployed', 'job_in_progress', 'extension_pending'].includes(status)) return;
+      const day = attendanceDateForFlow(flow);
       const tracks = ensureWorkerTracks(flow);
       const ids = new Set((flow.deployment?.workerIds || []).map(String).filter(Boolean));
       tracks.forEach((track) => {
@@ -2850,8 +2909,8 @@
           jobTitle: flow.jobTitle || 'Job',
           clientName: flow.clientName || 'Client',
           farm: track?.siteName || track?.place || flow.location || '',
-          mark: shownAttendance(worker, track),
-          date: today,
+          mark: shownAttendance(worker, track, day),
+          date: day,
           flowId: flow.id,
         });
       });
@@ -2862,9 +2921,12 @@
   function renderAttendanceBoard() {
     const list = document.getElementById('agencyAttendanceList');
     const dateEl = document.getElementById('agencyAttendanceDate');
-    if (dateEl) dateEl.textContent = localDateKey();
-    if (!list) return;
     const rows = collectTodayAttendanceRows();
+    if (dateEl) {
+      const dates = [...new Set(rows.map((row) => row.date).filter(Boolean))];
+      dateEl.textContent = dates.length === 1 ? dates[0] : (dates.length ? 'By job date' : localDateKey());
+    }
+    if (!list) return;
     if (!rows.length) {
       list.innerHTML = '<p class="empty-note">No deployed workers yet. After you deploy a crew, client attendance shows here.</p>';
       return;
@@ -2873,7 +2935,7 @@
       <div class="attendance-board-row">
         <div>
           <strong>${escapeHtml(row.name)}</strong>
-          <div class="attendance-board-meta">${escapeHtml(row.jobTitle)} · ${escapeHtml(row.clientName)}</div>
+          <div class="attendance-board-meta">${escapeHtml(row.jobTitle)} · ${escapeHtml(row.clientName)} · ${escapeHtml(formatDate(row.date))}</div>
         </div>
         <div class="attendance-board-meta">${escapeHtml(row.farm || '—')}</div>
         <div>${attendancePill(row.mark)}</div>

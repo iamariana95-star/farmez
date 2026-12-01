@@ -2578,7 +2578,8 @@
     border-color: #9a3412;
 }
 
-.attendance-choice.is-on[data-mark="late"] {
+.attendance-choice.is-on[data-mark="late"],
+.attendance-choice.is-on[data-mark="excuse"] {
     background: #9a6700;
     border-color: #9a6700;
 }
@@ -2603,7 +2604,41 @@
 .work-pill-available { background: #e8f5e5; color: #1f7b3e; }
 .attend-present { background: #e8f5e5; color: #1f7b3e; }
 .attend-absent { background: #fff1e6; color: #9a3412; }
-.attend-late { background: #fff7e8; color: #9a6700; }
+.attend-late,
+.attend-excuse { background: #fff7e8; color: #9a6700; }
+
+.attendance-date-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    align-items: center;
+    margin: 0 18px 12px;
+    padding: 10px 12px;
+    border: 1px solid #e2ede5;
+    border-radius: 12px;
+    background: #f7fbf8;
+}
+.attendance-date-bar label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #0f4b2b;
+}
+.attendance-date-bar input[type="date"] {
+    border: 1px solid #c5dccb;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font: inherit;
+    color: #0f4b2b;
+    background: #fff;
+}
+.attendance-date-hint {
+    margin: 0;
+    font-size: 12px;
+    color: #6f9a7c;
+}
 
 .work-note {
     margin: 6px 0 0;

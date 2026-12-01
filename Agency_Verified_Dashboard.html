@@ -724,7 +724,7 @@
         .firebase-match-list li:last-child { border-bottom: none; }
         .firebase-match-list .score { font-weight: 700; color: #1f7b3e; white-space: nowrap; }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20260301j">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20260301k">
 </head>
 <body>
 
@@ -1040,7 +1040,7 @@
             <div class="chart-card" style="padding:0;overflow:hidden;">
                 <div class="jobs-table-wrap">
                     <table class="jobs-table" id="clientRequestsTable">
-                        <thead><tr><th>Request ID</th><th>Client</th><th>Job Title</th><th>Work Type</th><th>Location</th><th>Workers</th><th>Daily Rate</th><th>Start date</th><th>End date</th><th>Status</th><th>Action</th></tr></thead>
+                        <thead><tr><th>Request ID</th><th>Client</th><th>Job Title</th><th>Work Type</th><th>Location</th><th>Workers</th><th>Daily Rate</th><th>Start date</th><th>End date</th><th>Status</th><th>Attendance</th><th>Action</th></tr></thead>
                         <tbody></tbody>
                     </table>
                 </div>
@@ -1108,8 +1108,8 @@
             <div class="chart-card attendance-board" id="agencyAttendanceBoard" style="margin-bottom:16px;">
                 <div class="attendance-board-head">
                     <div>
-                        <h3 style="margin:0;color:#0f4b2b;">Today’s attendance</h3>
-                        <p style="margin:4px 0 0;font-size:13px;color:#6f9a7c;">Clients mark attendance on Assigned Workers. This list is view-only so you do not need to redeploy workers for attendance.</p>
+                        <h3 style="margin:0;color:#0f4b2b;">Attendance</h3>
+                        <p style="margin:4px 0 0;font-size:13px;color:#6f9a7c;">Clients mark Present, Absent, or Excuse by date (within each job’s start–end). This list is view-only.</p>
                     </div>
                     <span class="attendance-board-date" id="agencyAttendanceDate"></span>
                 </div>
@@ -1118,7 +1118,7 @@
             <div class="chart-card" style="padding:0;overflow:hidden;">
                 <div class="jobs-table-wrap">
                     <table class="jobs-table" id="workerPoolTable">
-                        <thead><tr><th>Worker ID</th><th>Full Name</th><th>Gender</th><th>Contact</th><th>Skills</th><th>Experience</th><th>Status</th><th>Deployment</th><th>Today</th></tr></thead>
+                        <thead><tr><th>Worker ID</th><th>Full Name</th><th>Gender</th><th>Contact</th><th>Skills</th><th>Experience</th><th>Status</th><th>Deployment</th><th>Attendance</th></tr></thead>
                         <tbody id="workerPoolBody"></tbody>
                     </table>
                 </div>
@@ -1487,7 +1487,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/agency-verified-portal.js?v=20260301j"></script>
-    <script src="js/agency-verified-dashboard.boot.js?v=20260301j"></script>
+<script src="js/agency-verified-portal.js?v=20260301k"></script>
+    <script src="js/agency-verified-dashboard.boot.js?v=20260301k"></script>
 </body>
 </html>
