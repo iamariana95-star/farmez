@@ -4274,41 +4274,6 @@
         : '<div class="an-row"><span>No attendance marks in worker daily logs</span><strong>0</strong></div>';
     }
 
-    const insights = [];
-    if (!reqs.length) insights.push('No client requests fall in this period — widen the range or wait for new job requests.');
-    else {
-      const acceptRate = Math.round((accepted / reqs.length) * 100);
-      insights.push(`${reqs.length} client request(s) in range; ${acceptRate}% are accepted/active and ${declined} were declined/ended.`);
-      if (topSkillEntry) insights.push(`Most requested labor skill/service is “${topService}” (${topSkillEntry[1]} request tag${topSkillEntry[1] === 1 ? '' : 's'}).`);
-    }
-    if (state.workers.length) {
-      insights.push(`Workforce pool: ${state.workers.length} workers — ${available} available for new jobs, ${assigned} currently deployed.`);
-    } else {
-      insights.push('No workers in the pool yet — add profiles so rankings and attendance analytics can run.');
-    }
-    if (workforce.attendanceRate != null) {
-      const weak = workforce.rankings.filter((row) => row.attendanceRate != null && row.attendanceRate < 80 && row.logDays >= 3);
-      insights.push(`Overall attendance rate is ${workforce.attendanceRate}% from ${workforce.marked} logged day-marks.${weak.length ? ` ${weak.length} worker(s) are under 80% attendance.` : ''}`);
-    } else {
-      insights.push('Attendance analytics need daily present/absent/late marks on deployed workers.');
-    }
-    const topPerformer = workforce.rankings.find((row) => row.avgProgress > 0);
-    if (topPerformer) insights.push(`Highest logged daily progress: ${topPerformer.name} at about ${topPerformer.avgProgress}% average day-share.`);
-    if (avgRating != null) insights.push(`Clients rated this agency ${avgRating.toFixed(1)} / 5 across ${ratings.length} stored rating(s).`);
-    else insights.push('No client ratings stored yet for this agency — ratings appear after completed jobs are rated.');
-    if (!state.contracts.length) insights.push('Contract vault is empty — signed-scan uploads will show in Contracts by Status.');
-
-    const insightList = document.getElementById('anInsightList');
-    if (insightList) {
-      insightList.innerHTML = insights.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
-    }
-    const coverage = document.getElementById('anDataCoverageNote');
-    if (coverage) {
-      const demoCount = (state.workers || []).filter((w) => String(w.id || '').startsWith('DEMO-W-')).length;
-      coverage.textContent = demoCount
-        ? `Data coverage: ${demoCount} demo workforce records are included so rankings/attendance/performance have enough sample history. Replace with live workers anytime.`
-        : `Data coverage: ${state.workers.length} workers · ${reqs.length} ranged requests · ${ratings.length} ratings · ${workforce.marked} attendance marks.`;
-    }
   }
 
   function renderProfileForm() {

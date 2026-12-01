@@ -4351,31 +4351,6 @@
         : '<p class="empty-note">No job data yet.</p>';
     }
 
-    const insights = [];
-    if (!jobs.length) {
-      insights.push('No job postings fall in this period — post a request or widen the date range.');
-    } else {
-      const fillRate = kpis.workersHired && jobs.reduce((sum, j) => sum + (Number(j.workersNeeded) || 0), 0);
-      const needed = jobs.reduce((sum, j) => sum + (Number(j.workersNeeded) || 0), 0);
-      insights.push(`${kpis.total} job posting(s) in range: ${kpis.active} active, ${kpis.completed} completed.`);
-      if (needed) {
-        const pct = Math.round((kpis.workersHired / needed) * 100);
-        insights.push(`Workforce fill vs request: ${kpis.workersHired} of ${needed} workers assigned (${pct}%).`);
-      }
-      if (topSkill && topSkill !== '—') insights.push(`Most requested service/skill tag is “${topSkill}”.`);
-      if (topAgency && topAgency !== '—') insights.push(`Most selected agency in this range is ${topAgency}.`);
-      if (estCost) insights.push(`Estimated labor cost for ranged postings is ₱${estCost.toLocaleString('en-PH')} (workers × daily rate × days).`);
-    }
-    insights.push('Worker rankings, attendance rates, and harvest performance are tracked on the agency side from worker daily logs — not on this client job dashboard.');
-    const insightList = document.getElementById('anInsightList');
-    if (insightList) {
-      insightList.innerHTML = insights.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
-    }
-    const coverage = document.getElementById('anDataCoverageNote');
-    if (coverage) {
-      coverage.textContent = `Data coverage: ${kpis.total} ranged postings · ${Object.keys(statusBreakdown).length} status groups · ${Object.keys(skillCount).length} service tags.`;
-    }
-
     const byService = buildJobsByServiceSeries(jobs);
     const overTime = buildRequestsOverTimeSeries(jobs, 6);
     const palette = ['#0f4b2b', '#1f7b3e', '#3d9a5c', '#6fbf86', '#a8d7b8', '#d7eee0', '#eef6f1', '#6f9a7c'];

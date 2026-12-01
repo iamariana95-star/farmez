@@ -350,9 +350,6 @@
         .an-chart-title .an-icon { width: 34px; height: 34px; font-size: 15px; border-radius: 12px; }
         .an-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #eef2ef; font-size: 13px; gap: 12px; }
         .an-row span { flex: 1; color: #3d5246; }
-        .an-insight-list { margin: 0; padding-left: 18px; color: #1C3A2B; font-size: 14px; line-height: 1.55; }
-        .an-insight-list li { margin: 0 0 8px; }
-        .an-insight-card { padding: 18px 20px; }
         .form-group { margin-bottom: 18px; }
         .form-group label { font-weight: 600; font-size: 13px; display: block; margin-bottom: 6px; color: #1f3b2c; }
         .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 10px 14px; border-radius: 14px; border: 1px solid #e2ede5; font-size: 14px; }
@@ -1189,7 +1186,7 @@
             <div class="dashboard-header-row">
                 <div class="welcome-area">
                     <h1>Analytics</h1>
-                    <p>Descriptive analytics for <strong>your agency operations and workforce</strong> — what is counted, over which period, and short insights from stored records (requests, contracts, workers, attendance, and ratings).</p>
+                    <p>Descriptive analytics for <strong>your agency operations and workforce</strong> — what is counted over the selected period (requests, contracts, workers, attendance, and ratings).</p>
                 </div>
             </div>
             <div class="an-range-bar">
@@ -1213,11 +1210,6 @@
                 <button type="button" class="btn-outline-sm" id="anRangeApplyBtn">Apply</button>
             </div>
             <p class="an-range-caption">Showing: <strong id="anRangeCaption">All time</strong>. Percentage notes compare this range with the equal-length period before it.</p>
-            <div class="chart-card an-insight-card" style="margin-bottom:16px;">
-                <h3 class="an-chart-title"><span class="an-icon"><i class="fas fa-lightbulb"></i></span>Insights from stored records</h3>
-                <ul id="anInsightList" class="an-insight-list"><li>Loading insights…</li></ul>
-                <p class="an-measure" id="anDataCoverageNote" style="margin-top:8px;"></p>
-            </div>
             <div class="analytics-grid">
                 <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-inbox"></i></div><label>Client Requests Received</label></div><strong id="anTotalRequests">0</strong><span class="an-measure" id="anTotalRequestsSub">Count of requests with start/received date in range</span></div>
                 <div class="an-card"><div class="an-card-top"><div class="an-icon"><i class="fas fa-check-double"></i></div><label>Accepted vs Declined</label></div><strong id="anAcceptedDeclined">0 / 0</strong><span class="an-measure" id="anAcceptedDeclinedSub">Accepted/active vs declined/ended in range</span></div>
@@ -1487,7 +1479,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/agency-verified-portal.js?v=20261202b"></script>
+<script src="js/agency-verified-portal.js?v=20261202e"></script>
     <script src="js/agency-verified-dashboard.boot.js?v=20260301o"></script>
 </body>
 </html>
