@@ -2051,8 +2051,9 @@
     if (!canRate || priorRating) actions = actions.filter((a) => a !== 'Rate Agency');
     const agreed = agreementFlows().some((flow) => flow.jobId === j.id);
     const stage = postingStage(j);
+    const agencyPicked = !!chosenAgencyId(j);
     const agreementInPlace = !!j.agencyId && (agreed || stage === 'approved' || stage === 'active' || stage === 'completed');
-    const browse = agreementInPlace ? '' : `
+    const browse = (agencyPicked || agreementInPlace) ? '' : `
       <button type="button" class="btn-outline-sm" data-action="view-matches" data-job-id="${j.id}">View agencies</button>
       <button type="button" class="btn-outline-sm" data-action="compare-costs" data-job-id="${j.id}">Compare prices</button>`;
     const review = actions.includes('Review Agreement')
