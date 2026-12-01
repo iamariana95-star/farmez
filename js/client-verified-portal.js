@@ -293,6 +293,7 @@
       notes: raw.notes || '',
       status: raw.status || 'Matching Agencies',
       agencyId: raw.agencyId || raw.selected_agency_id || null,
+      chosenAgencyId: raw.chosenAgencyId || raw.chosen_agency_id || raw.selected_agency_id || raw.agencyId || null,
       agencyName: raw.agencyName || raw.agency_name || '—',
       datePosted: firestoreDateToIso(raw.datePosted || raw.date_posted || raw.created_at) || new Date().toISOString(),
       lat: primary?.latitude != null ? primary.latitude : (raw.lat != null ? raw.lat : (raw.latitude != null ? Number(raw.latitude) : null)),
@@ -598,15 +599,27 @@
     ].includes(status);
   }
 
+  function isCommittedAgencyFlow(flow, Flow) {
+    if (!flow?.flowStatus || !Flow?.FLOW) return false;
+    const status = flow.flowStatus;
+    return status !== Flow.FLOW.MATCHED
+      && status !== Flow.FLOW.REQUEST_POSTED
+      && status !== Flow.FLOW.REJECTED;
+  }
+
   function chosenAgencyId(job) {
     if (!job) return null;
+    if (job.chosenAgencyId) return String(job.chosenAgencyId);
+
     const Flow = flowApi();
     if (Flow) {
       const client = getClientInfo();
-      const sent = Flow.getFlowsForClient(client.id, client.name)
-        .filter((flow) => sameJobId(flow.jobId, job.id) && flow.flowStatus !== Flow.FLOW.REJECTED);
-      if (sent.length) return String(sent[0].agencyId);
+      const selected = Flow.getFlowsForClient(client.id, client.name)
+        .filter((flow) => sameJobId(flow.jobId, job.id) && isCommittedAgencyFlow(flow, Flow))
+        .sort((a, b) => (Date.parse(b.updatedAt || b.createdAt || '') || 0) - (Date.parse(a.updatedAt || a.createdAt || '') || 0));
+      if (selected.length) return String(selected[0].agencyId);
     }
+
     if (jobStillAwaitingAgencyChoice(job)) return null;
     return job.agencyId ? String(job.agencyId) : null;
   }
@@ -3454,8 +3467,10 @@
     const Flow = flowApi();
     if (chosenAgencyId(job)) return;
 
+    const selectedId = String(agency.id || agencyId || '');
     job.status = Flow ? Flow.getClientLabel(Flow.FLOW.REQUEST_SENT) : 'Request Sent to Agency';
-    job.agencyId = agency.id || agencyId;
+    job.agencyId = selectedId;
+    job.chosenAgencyId = selectedId;
     job.agencyName = agency.name;
     job.deploymentStatus = 'Awaiting agency response';
 
@@ -3467,18 +3482,20 @@
       }
       Flow.addMessage(flow, 'client', `[Job Request Submitted]\nTitle: ${job.title}\nType of work: ${job.workType}\nWorkers: ${job.workersNeeded}\nFarms: ${farmSitesSummary(job.farmSites || job.farms) || job.location}\nDistribution: ${job.workerDistributionMode || 'per_farm_quota'}\nDaily rate: ${formatPeso(job.hourlyRate)}\nYears of experience: ${experienceLabel(job.experienceYears)}\nSkills: ${(job.skills || []).join(', ')}`);
       if (typeof Flow.publishMatchedFlows === 'function') {
-        const otherMatches = (state.matches[job.id] || []).filter((row) => String(row.id || row.agencyId) !== String(agency.id || agencyId));
+        const otherMatches = (state.matches[job.id] || []).filter((row) => String(row.id || row.agencyId) !== selectedId);
         Flow.publishMatchedFlows(job, otherMatches, getClientInfo());
       }
       if (window.farmezAPI?.updateLaborRequest && job.id) {
         window.farmezAPI.updateLaborRequest(job.id, {
-          selected_agency_id: String(agency.id || agencyId),
+          selected_agency_id: selectedId,
+          agencyId: selectedId,
+          agencyName: agency.name,
           status: 'Request Sent to Agency',
         }).catch(() => {});
       }
-      state.activeChatFlowId = flow.id;
-      const chatKey = Flow.chatKey(job.id, agency.id || agencyId);
-      state.chats[chatKey] = flow.messages;
+      state.activeChatFlowId = flow?.id || state.activeChatFlowId;
+      const chatKey = Flow.chatKey(job.id, selectedId);
+      state.chats[chatKey] = flow?.messages || state.chats[chatKey] || [];
       if (typeof Flow.whenPersisted === 'function') {
         Flow.whenPersisted().catch(() => false);
       }
@@ -3502,8 +3519,14 @@
       N.notifyJob('client', clientId, 'Request sent to agency', `Your job "${job.title}" was sent to ${agency.name} for review.`, job.id);
       N.notifyJob('agency', agencyRecipientId, 'New client request', `${getClientInfo().name} submitted "${job.title}" for your review.`, job.id);
     }
-    successPopup('Request Sent', `Request sent to ${agency.name} for review.`);
+    successPopup('Agency selected', `${agency.name} is selected for this job. Other matches are closed.`);
     renderAll();
+    if (document.getElementById('matchResultsModal')?.style.display === 'flex') {
+      openMatchResultsModal(job, state.matches[job.id] || []);
+    }
+    if (document.getElementById('compareAgenciesModal')?.style.display === 'flex') {
+      openCompareAgencies(job);
+    }
   }
 
   function openChatWithAgency(agencyId, jobId, fromMatchedPage) {
@@ -5949,9 +5972,11 @@
               fromFirebase: true,
             }));
             const posted = state.jobs.find((item) => item.id === requestId) || job;
-            if (posted) posted.status = 'Matched Agencies Found';
-            if (Flow?.publishMatchedFlows) {
-              Flow.publishMatchedFlows(posted, state.matches[requestId], getClientInfo());
+            if (posted && !chosenAgencyId(posted)) {
+              posted.status = 'Matched Agencies Found';
+              if (Flow?.publishMatchedFlows) {
+                Flow.publishMatchedFlows(posted, state.matches[requestId], getClientInfo());
+              }
             }
             persistAll();
             renderAll();

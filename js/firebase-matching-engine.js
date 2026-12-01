@@ -261,20 +261,24 @@ async function matchRequestToAgencies(requestId, weights = DEFAULT_WEIGHTS, topN
   });
   await batch.commit();
 
-  if (top.length > 0 && !usedSoftFallback) {
-    await updateLaborRequest(requestId, { status: "Agencies Matched" });
-  } else if (top.length > 0 && usedSoftFallback) {
-    await updateLaborRequest(requestId, {
-      status: "Matching Agencies",
-      match_note: anyQualifiedWorker
-        ? "No agency cleared the 50% match floor. Showing the closest crews as a fallback."
-        : "No workers currently satisfy this request. Showing the closest agencies as a fallback.",
-    });
-  } else {
-    await updateLaborRequest(requestId, {
-      status: "Matching Agencies",
-      match_note: "No verified agencies or workers could be ranked for this request yet.",
-    });
+  // Do not rewind a job the client already sent to an agency.
+  const alreadySelected = !!(request.selected_agency_id || request.agencyId || request.chosenAgencyId);
+  if (!alreadySelected) {
+    if (top.length > 0 && !usedSoftFallback) {
+      await updateLaborRequest(requestId, { status: "Agencies Matched" });
+    } else if (top.length > 0 && usedSoftFallback) {
+      await updateLaborRequest(requestId, {
+        status: "Matching Agencies",
+        match_note: anyQualifiedWorker
+          ? "No agency cleared the 50% match floor. Showing the closest crews as a fallback."
+          : "No workers currently satisfy this request. Showing the closest agencies as a fallback.",
+      });
+    } else {
+      await updateLaborRequest(requestId, {
+        status: "Matching Agencies",
+        match_note: "No verified agencies or workers could be ranked for this request yet.",
+      });
+    }
   }
 
   return top;

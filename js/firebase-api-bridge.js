@@ -43,7 +43,7 @@ import {
 } from "./firebase-admin-service.js?v=20261001a";
 import {
   matchRequestToAgencies, rematchAllOpenRequests, DEFAULT_WEIGHTS
-} from "./firebase-matching-engine.js?v=20261105a";
+} from "./firebase-matching-engine.js?v=20261202c";
 import {
   resetPasswordDirect, resetPasswordVerified, sendResetPasswordEmail
 } from "./firebase-password-service.js";

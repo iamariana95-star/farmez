@@ -883,11 +883,36 @@
     return upsertFlow(latest);
   }
 
+  function isMatchOnlyFlow(flowStatus) {
+    return flowStatus === FLOW.MATCHED || flowStatus === FLOW.REQUEST_POSTED;
+  }
+
   function syncClientJob(job, flow) {
     if (!job || !flow) return job;
+
+    // Match notifications are not a client selection. Never let them overwrite
+    // a chosen agency or downgrade a request that was already sent.
+    if (isMatchOnlyFlow(flow.flowStatus)) {
+      if (!job.chosenAgencyId && !job.agencyId) {
+        job.status = getClientLabel(FLOW.MATCHED);
+      }
+      return job;
+    }
+
+    if (
+      job.chosenAgencyId
+      && String(job.chosenAgencyId) !== String(flow.agencyId || '')
+      && flow.flowStatus !== FLOW.REJECTED
+    ) {
+      return job;
+    }
+
     job.status = getClientLabel(flow.flowStatus);
     job.agencyId = flow.agencyId;
     job.agencyName = flow.agencyName;
+    if (flow.flowStatus === FLOW.REQUEST_SENT || !isMatchOnlyFlow(flow.flowStatus)) {
+      job.chosenAgencyId = job.chosenAgencyId || String(flow.agencyId || '');
+    }
     if (flow.clientMessage) job.clientMessage = flow.clientMessage;
     job.proposedWorkersNeeded = flow.proposedWorkersNeeded || null;
     job.workersNeeded = flow.workersNeeded || job.workersNeeded;
@@ -909,6 +934,7 @@
       ));
       if (!job.agencyId || String(job.agencyId) === String(flow.agencyId || '')) {
         job.agencyId = null;
+        job.chosenAgencyId = null;
         job.agencyName = '—';
         job.status = getClientLabel(FLOW.MATCHED);
         job.deploymentStatus = 'Choose another agency';
