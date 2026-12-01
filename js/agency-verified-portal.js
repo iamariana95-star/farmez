@@ -4741,6 +4741,85 @@
     });
   }
 
+  function ensureWorkerGenderField() {
+    const form = document.getElementById('addWorkerForm');
+    if (!form) return null;
+    let group = document.getElementById('workerGenderGroup');
+    if (!group) {
+      const nameGroup = document.getElementById('workerNamesGroup') || document.getElementById('workerName')?.closest('.form-group');
+      group = document.createElement('div');
+      group.className = 'form-group';
+      group.id = 'workerGenderGroup';
+      group.innerHTML = `
+        <label>Gender *</label>
+        <div class="gender-choice-row" role="radiogroup" aria-label="Gender">
+          <label class="gender-choice"><input type="radio" name="workerGender" value="Female" required> Female</label>
+          <label class="gender-choice"><input type="radio" name="workerGender" value="Male"> Male</label>
+          <label class="gender-choice"><input type="radio" name="workerGender" value="Prefer not to say"> Prefer not to say</label>
+        </div>
+        <select id="workerGender" hidden aria-hidden="true" tabindex="-1">
+          <option value="">Select gender</option>
+          <option value="Female">Female</option>
+          <option value="Male">Male</option>
+          <option value="Prefer not to say">Prefer not to say</option>
+        </select>`;
+      if (nameGroup && nameGroup.parentNode) nameGroup.insertAdjacentElement('afterend', group);
+      else form.insertBefore(group, form.firstChild);
+    }
+    if (!group.querySelector('.gender-choice-row')) {
+      const row = document.createElement('div');
+      row.className = 'gender-choice-row';
+      row.setAttribute('role', 'radiogroup');
+      row.setAttribute('aria-label', 'Gender');
+      row.innerHTML = `
+        <label class="gender-choice"><input type="radio" name="workerGender" value="Female" required> Female</label>
+        <label class="gender-choice"><input type="radio" name="workerGender" value="Male"> Male</label>
+        <label class="gender-choice"><input type="radio" name="workerGender" value="Prefer not to say"> Prefer not to say</label>`;
+      group.appendChild(row);
+    }
+    let select = document.getElementById('workerGender');
+    if (!select) {
+      select = document.createElement('select');
+      select.id = 'workerGender';
+      select.hidden = true;
+      select.setAttribute('aria-hidden', 'true');
+      select.tabIndex = -1;
+      select.innerHTML = `
+        <option value="">Select gender</option>
+        <option value="Female">Female</option>
+        <option value="Male">Male</option>
+        <option value="Prefer not to say">Prefer not to say</option>`;
+      group.appendChild(select);
+    }
+    if (!group.dataset.bound) {
+      group.dataset.bound = '1';
+      group.addEventListener('change', (e) => {
+        const input = e.target.closest('input[name="workerGender"]');
+        if (!input) return;
+        const hidden = document.getElementById('workerGender');
+        if (hidden) hidden.value = input.value;
+      });
+    }
+    return group;
+  }
+
+  function setWorkerGenderValue(value) {
+    ensureWorkerGenderField();
+    const gender = normalizeGender(value);
+    const hidden = document.getElementById('workerGender');
+    if (hidden) hidden.value = gender || '';
+    document.querySelectorAll('input[name="workerGender"]').forEach((input) => {
+      input.checked = !!gender && input.value === gender;
+    });
+  }
+
+  function readWorkerGenderValue() {
+    ensureWorkerGenderField();
+    const checked = document.querySelector('input[name="workerGender"]:checked');
+    if (checked) return normalizeGender(checked.value);
+    return normalizeGender(document.getElementById('workerGender')?.value);
+  }
+
   function openWorkerModal(workerId) {
     state.editingWorkerId = workerId || null;
     const modal = document.getElementById('addWorkerModal');
@@ -4748,13 +4827,13 @@
     const submitBtn = document.getElementById('workerFormSubmitBtn');
     const form = document.getElementById('addWorkerForm');
     if (!modal || !form) return;
+    ensureWorkerGenderField();
     if (workerId) {
       const w = state.workers.find((x) => String(x.id) === String(workerId));
       if (!w) return;
       document.getElementById('editingWorkerId').value = workerId;
       document.getElementById('workerName').value = w.fullName || '';
-      const gender = document.getElementById('workerGender');
-      if (gender) gender.value = normalizeGender(w.gender) || '';
+      setWorkerGenderValue(w.gender || '');
       document.getElementById('workerContact').value = phLocalDigits(w.contact);
       const cc = document.getElementById('workerCommunityContact');
       const cp = document.getElementById('workerCommunityPhone');
@@ -4780,6 +4859,7 @@
     } else {
       form.reset();
       document.getElementById('editingWorkerId').value = '';
+      setWorkerGenderValue('');
       pendingWorkerNames = [];
       renderWorkerNameChips();
       renderWorkerSkillTags([]);
@@ -5746,7 +5826,7 @@
       const fullName = document.getElementById('workerName')?.value?.trim() || '';
       const editId = document.getElementById('editingWorkerId')?.value;
       if (!fullName) return Swal.fire('Required', 'Enter this worker’s full name.', 'warning');
-      const gender = normalizeGender(document.getElementById('workerGender')?.value);
+      const gender = readWorkerGenderValue();
       if (!gender) return Swal.fire('Required', 'Select this worker’s gender.', 'warning');
       const street = document.getElementById('workerStreet')?.value?.trim() || '';
       const city = document.getElementById('workerCity')?.value?.trim() || '';
