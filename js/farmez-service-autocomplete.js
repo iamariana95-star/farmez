@@ -192,15 +192,19 @@
       const q = String(inputEl.value || '').trim().toLowerCase();
       if (fixedCatalog) {
         const Labor = global.FarmEZLaborTypes;
-        const groups = q && Labor?.groupsMatchingQuery ? Labor.groupsMatchingQuery(q) : [];
         let pool = fixedCatalog;
-        if (groups.length) {
-          pool = fixedCatalog.filter((item) => groups.includes(item.group));
-        } else if (!q && preferredGroup) {
+        // When a type of work is selected, never surface skills from other groups.
+        if (preferredGroup) {
           const narrowed = fixedCatalog.filter((item) => item.group === preferredGroup);
           if (narrowed.length) pool = narrowed;
-        } else if (q) {
-          pool = fixedCatalog.filter((item) => (
+        } else if (q && Labor?.groupsMatchingQuery) {
+          const groups = Labor.groupsMatchingQuery(q);
+          if (groups.length) {
+            pool = fixedCatalog.filter((item) => groups.includes(item.group));
+          }
+        }
+        if (q) {
+          pool = pool.filter((item) => (
             item.name.toLowerCase().includes(q)
             || String(item.group || '').toLowerCase().includes(q)
           ));
