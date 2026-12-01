@@ -1565,14 +1565,22 @@
     const F = Flow?.FLOW;
     const status = requestFlowStatus(record);
     const id = escapeHtml(record.flowId || record.id);
-    const flow = Flow?.getFlowById(record.flowId || record.id);
+    const flow = Flow?.getFlowById(record.flowId || record.id) || resolveRequestFlow(record.flowId || record.id, false);
     const icon = (action, glyph, label, extra) => contractIcon(action, glyph, label, `data-id="${id}"`, extra);
+    if (status === F?.MATCHED || status === F?.REQUEST_POSTED || record.status === 'Matched Job') {
+      return '<span class="row-icons" title="Waiting for the client to send this job">—</span>';
+    }
     if (status === F?.REQUEST_SENT || status === F?.WAITING || ['New Request', 'Under Review', 'Waiting'].includes(record.status)) {
       return `<span class="row-icons">${icon('approve-request', 'fa-check', 'Approve', 'btn-accept')}</span>`;
     }
-    if (agencyCanDeployFlow(flow)) {
-      return `<span class="row-icons">${icon('confirm-deploy', 'fa-user-check', 'Deploy workers', 'btn-accept')}</span>`;
+    const icons = [];
+    if (Flow?.contractUploadAllowed?.(flow) && !flow?.contract?.fileName) {
+      icons.push(icon('upload-contract-request', 'fa-file-upload', 'Upload contract', 'btn-accept'));
     }
+    if (agencyCanDeployFlow(flow)) {
+      icons.push(icon('confirm-deploy', 'fa-user-check', 'Deploy workers', 'btn-accept'));
+    }
+    if (icons.length) return `<span class="row-icons">${icons.join('')}</span>`;
     if (status === F?.WORKERS_DEPLOYED || record.status === 'Workers Deployed') {
       return `<span class="row-icons">${icon('mark-in-progress', 'fa-play', 'Active', 'btn-accept')}${icon('open-progress', 'fa-eye', 'Open progress')}${icon('add-worker', 'fa-user-plus', 'Add worker', 'btn-accept')}</span>`;
     }
@@ -5261,7 +5269,7 @@
       || flow.flowStatus === Flow.FLOW.JOB_COMPLETED);
     if (deployed) return;
     if (!agencyCanDeployFlow(flow) && flow.flowStatus !== Flow.FLOW.JOB_IN_PROGRESS && flow.flowStatus !== Flow.FLOW.WORKERS_DEPLOYED) {
-      return Swal.fire('Not ready', 'Approve this request first, then deploy matched workers. Sign contracts face to face and upload the scan in Contract Vault.', 'info');
+      return Swal.fire('Not ready', 'Approve this request first, then use Deploy workers in the Action column.', 'info');
     }
     openDeployModal(flow.id);
   }
@@ -5275,7 +5283,7 @@
       || flow.flowStatus === Flow.FLOW.JOB_COMPLETED);
     if (deployed) return Swal.fire('Already deployed', 'Workers are already on this job.', 'info');
     if (!agencyCanDeployFlow(flow)) {
-      return Swal.fire('Not ready', 'Approve this request first. Then select matched workers and press Deploy. Contracts are signed face to face and uploaded in Contract Vault.', 'info');
+      return Swal.fire('Not ready', 'Approve this request first, then deploy workers from the Action column or this panel.', 'info');
     }
     const ids = [...document.querySelectorAll('#requestMatchCrew .match-worker-check:checked')].map((box) => box.value);
     if (!ids.length) return Swal.fire('Select workers', 'Check the workers to deploy, or press All.', 'warning');
@@ -5321,7 +5329,7 @@
       N.notifyJob('client', clientId, 'Agency confirmed', `${getAgencyDisplayName()} confirmed "${flow.jobTitle}" and will upload the notarized contract.`, flow.jobId);
       N.notifyJob('agency', resolveAgencyRecipientId(), 'Request confirmed', `You confirmed "${flow.jobTitle}". Upload the notarized contract before deploying workers.`, flow.jobId);
     }
-    successPopup('Confirmed', 'Request confirmed. Upload the notarized contract, then deploy workers to each farm.');
+    successPopup('Confirmed', 'Request confirmed. You can deploy workers now from Job Requests → Action. Upload the notarized contract anytime in Contract Vault.');
   }
 
   function promptAgencyEndArrangement(flowId) {

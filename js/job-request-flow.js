@@ -1143,12 +1143,19 @@
 
   function canDeployWorkers(record) {
     if (!record) return false;
-    if (record.flowStatus === FLOW.AGREEMENT_CONFIRMED) return true;
-    if ([FLOW.WORKERS_DEPLOYED, FLOW.JOB_IN_PROGRESS, FLOW.EXTENSION_PENDING].includes(record.flowStatus)) return true;
-    if ([FLOW.CONTRACT_PENDING, FLOW.REVISION_REQUESTED].includes(record.flowStatus) && record.contract && record.contract.fileName) {
-      return true;
-    }
-    return false;
+    // After the agency confirms the request, they can deploy. Contract upload can happen
+    // before or after deployment (face-to-face signing stays outside FarmEZ).
+    return [
+      FLOW.AGENCY_APPROVED,
+      FLOW.OFFER_CONFIRMED,
+      FLOW.WORKERS_CONFIRMED,
+      FLOW.CONTRACT_PENDING,
+      FLOW.REVISION_REQUESTED,
+      FLOW.AGREEMENT_CONFIRMED,
+      FLOW.WORKERS_DEPLOYED,
+      FLOW.JOB_IN_PROGRESS,
+      FLOW.EXTENSION_PENDING,
+    ].includes(record.flowStatus);
   }
 
   function declineRequest(record, reason) {
