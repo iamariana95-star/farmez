@@ -9,7 +9,7 @@
 import {
   registerAgency, registerClient, sendRegistrationVerification, confirmRegistrationEmail, applyRegistrationActionCode, login, adminLogin, logout,
   getSession, clearSession, uploadFile, resumeAuthSession
-} from "./firebase-auth-service.js?v=20261202reg";
+} from "./firebase-auth-service.js?v=20261202docs";
 import {
   getAgency, updateAgency, getVerifiedAgencies, getAgenciesWithLocation,
   getClient, updateClient,
@@ -40,7 +40,7 @@ import {
   adminGetUsers, subscribeAdminUsers, adminGetUserDetail, adminVerifyUser, adminRejectUser,
   adminGetWorkers, adminUpdateWorker, resubmitDocuments, checkStatus,
   superAdminCreateAdmin, superAdminListAdmins, superAdminListUsers
-} from "./firebase-admin-service.js?v=20261001a";
+} from "./firebase-admin-service.js?v=20261202docs";
 import {
   matchRequestToAgencies, rematchAllOpenRequests, DEFAULT_WEIGHTS
 } from "./firebase-matching-engine.js?v=20261202c";

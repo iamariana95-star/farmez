@@ -23,8 +23,20 @@ const auth = getAuth(app);
 const db   = getFirestore(app);
 
 let storage = null;
-try { storage = getStorage(app); } catch(e) { console.warn("Storage init skipped:", e.message); }
+try {
+  storage = getStorage(app, firebaseConfig.storageBucket
+    ? `gs://${firebaseConfig.storageBucket}`
+    : undefined);
+} catch (e) {
+  console.warn("Storage init skipped:", e.message);
+  try { storage = getStorage(app); } catch (e2) { storage = null; }
+}
 
-console.log("🔥 Firebase initialized", { auth: !!auth, db: !!db, storage: !!storage });
+console.log("🔥 Firebase initialized", {
+  auth: !!auth,
+  db: !!db,
+  storage: !!storage,
+  storageBucket: firebaseConfig.storageBucket || null
+});
 
 export { app, auth, db, storage };

@@ -8,16 +8,21 @@ service firebase.storage {
 
     function allowedUpload() {
       return request.resource.size < 5 * 1024 * 1024
-        && request.resource.contentType.matches('image/.*|application/pdf');
+        && (
+          request.resource.contentType.matches('image/.*')
+          || request.resource.contentType == 'application/pdf'
+        );
     }
 
     // Path: clients/{folder}/{uid}/{file} and agencies/{folder}/{uid}/{file}
+    // Download URLs from getDownloadURL include a token and remain openable by admin.
     match /{role}/{folder}/{userId}/{fileName} {
       allow read: if request.auth != null
         && (request.auth.uid == userId || isAdmin());
       allow create: if request.auth != null
         && request.auth.uid == userId
         && (role == 'clients' || role == 'agencies')
+        && (folder == 'id_docs' || folder == 'clearance_docs' || folder == 'selfie_docs' || folder == 'title_docs')
         && allowedUpload();
       allow update, delete: if request.auth != null
         && (request.auth.uid == userId || isAdmin());

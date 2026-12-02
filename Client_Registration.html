@@ -401,7 +401,7 @@
 </div>
 
 <script src="js/firebase-shim.js"></script>
-<script type="module" src="js/firebase-api-bridge.js?v=20261202reg"></script>
+<script type="module" src="js/firebase-api-bridge.js?v=20261202docs"></script>
 <script src="js/session-guard.js?v=20261002ab"></script>
 <script src="js/account-status.js?v=20261002aa"></script>
 <script>
@@ -648,10 +648,14 @@
                             status: 'pending_review',
                         });
                     }
-                    showToast('Registration submitted. Waiting for admin verification...');
+                    if (data.documents_need_reupload || data.documents_storage === 'local_fallback' || data.documents_storage === 'partial') {
+                        showToast('Account created, but ID docs stayed on this device. Enable Firebase Storage, then use Re-submit Documents on your pending dashboard so admin can open them.', true);
+                    } else {
+                        showToast('Registration submitted. Waiting for admin verification...');
+                    }
                     setTimeout(() => {
                         window.location.href = 'Client_Dashboard.html';
-                    }, 1200);
+                    }, 1400);
                 } else {
                     showToast(data.message, true);
                     registerBtn.innerHTML = '<i class="fas fa-user-check"></i> Create Account';

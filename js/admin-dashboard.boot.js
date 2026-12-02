@@ -141,17 +141,46 @@
     return /\.(jpe?g|png|gif|webp)$/i.test(p);
   }
 
+  function parseLocalDocMeta(path) {
+    const raw = String(path || '');
+    const m = raw.match(/^localdoc:\/\/([^?]+)(?:\?(.*))?$/i);
+    if (!m) return null;
+    let name = m[1] || 'document';
+    try { name = decodeURIComponent(name); } catch (e) { /* keep */ }
+    const params = new URLSearchParams(m[2] || '');
+    return {
+      name,
+      size: Number(params.get('size') || 0) || 0,
+      type: params.get('type') || ''
+    };
+  }
+
   function documentPreview(path, label) {
     const normalized = normalizeDocumentPath(path);
-    if (!normalized || /^localdoc:\/\//i.test(normalized) || /^pending:\/\//i.test(normalized)) {
-      const note = normalized
-        ? 'Document received (stored locally — open registration machine or re-upload after Storage is enabled).'
-        : 'Not submitted';
-      return `<div class="doc-block"><strong>${escapeHtml(label)}</strong><p><span class="doc-missing">${escapeHtml(note)}</span></p></div>`;
+    if (!normalized) {
+      return `<div class="doc-block"><strong>${escapeHtml(label)}</strong><p><span class="doc-missing">Not submitted</span></p></div>`;
+    }
+
+    if (/^localdoc:\/\//i.test(normalized) || /^pending:\/\//i.test(normalized)) {
+      const meta = parseLocalDocMeta(normalized);
+      const metaLine = meta
+        ? `${escapeHtml(meta.name)}${meta.size ? ` (${Math.max(1, Math.round(meta.size / 1024))} KB)` : ''}`
+        : 'File name unavailable';
+      return `<div class="doc-block">
+        <strong>${escapeHtml(label)}</strong>
+        <p><span class="doc-missing">Not available for review — this file stayed on the registration device (Firebase Storage upload did not succeed).</span></p>
+        <p class="doc-file-name" style="margin-top:6px;">Received: ${metaLine}</p>
+        <p style="margin-top:8px;font-size:13px;color:#6b5a2a;">Ask the applicant to open their pending dashboard → <strong>Re-submit Documents</strong> after Storage is enabled so you get a View / Open link.</p>
+      </div>`;
     }
 
     const viewUrl = documentViewUrl(normalized);
-    const fileName = /^data:/i.test(normalized) ? (label + ' (embedded)') : (normalized.split('/').pop() || label);
+    const isEmbedded = /^data:/i.test(normalized);
+    const isCloud = /^https?:\/\//i.test(normalized);
+    const fileName = isEmbedded
+      ? (label + ' (embedded preview)')
+      : (normalized.split('?')[0].split('/').pop() || label);
+    const openLabel = isCloud ? 'Open / View' : 'View';
 
     if (isImageDocument(normalized)) {
       return `<div class="doc-block">
@@ -160,16 +189,32 @@
           <a href="${escapeHtml(viewUrl)}" target="_blank" rel="noopener noreferrer" title="Open full size">
             <img src="${escapeHtml(viewUrl)}" alt="${escapeHtml(label)}" class="doc-preview-img" loading="lazy"
               onerror="this.style.display='none'; this.nextElementSibling.style.display='block';">
-            <p class="doc-load-error" style="display:none;">Could not load image. <a class="doc-link" href="${escapeHtml(viewUrl)}" target="_blank">Open file</a></p>
+            <p class="doc-load-error" style="display:none;">Could not load image. <a class="doc-link" href="${escapeHtml(viewUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(openLabel)}</a></p>
           </a>
-          <p class="doc-file-name"><a class="doc-link" href="${escapeHtml(viewUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(fileName)}</a></p>
+          <p class="doc-file-name"><a class="doc-link" href="${escapeHtml(viewUrl)}" target="_blank" rel="noopener noreferrer"><i class="fas fa-external-link-alt"></i> ${escapeHtml(openLabel)} — ${escapeHtml(fileName)}</a></p>
+          ${isEmbedded ? '<p style="font-size:12px;color:#6b5a2a;margin-top:4px;">Embedded preview (not Cloud Storage). Prefer a re-upload once Storage is enabled.</p>' : ''}
         </div>
       </div>`;
     }
 
     return `<div class="doc-block">
       <strong>${escapeHtml(label)}</strong>
-      <p style="margin-top:8px;"><a class="doc-link" href="${escapeHtml(viewUrl)}" target="_blank" rel="noopener noreferrer"><i class="fas fa-file"></i> View ${escapeHtml(fileName)}</a></p>
+      <p style="margin-top:8px;"><a class="doc-link" href="${escapeHtml(viewUrl)}" target="_blank" rel="noopener noreferrer"><i class="fas fa-file"></i> ${escapeHtml(openLabel)} — ${escapeHtml(fileName)}</a></p>
+      ${isEmbedded ? '<p style="font-size:12px;color:#6b5a2a;margin-top:4px;">Embedded file (not Cloud Storage). Prefer a re-upload once Storage is enabled.</p>' : ''}
+    </div>`;
+  }
+
+  function documentsStorageBanner(d) {
+    const need = d.documents_need_reupload === true
+      || String(d.documents_storage || '').toLowerCase() === 'local_fallback'
+      || String(d.documents_storage || '').toLowerCase() === 'partial';
+    const paths = [d.id_document, d.clearance_document, d.selfie_document, d.title_document];
+    const hasLocalOnly = paths.some((p) => /^localdoc:\/\//i.test(String(p || '')) || /^pending:\/\//i.test(String(p || '')));
+    if (!need && !hasLocalOnly) return '';
+    return `<div class="decline-reason-banner" style="background:#fff8e8;border-color:#e2c56b;">
+      <strong><i class="fas fa-cloud-upload-alt"></i> Documents need a Storage re-upload</strong>
+      At least one file was not saved to Firebase Storage, so admins cannot open it from this dashboard.
+      Decline with a note to re-submit, or ask the applicant to use <em>Re-submit Documents</em> on their pending page after Storage is enabled.
     </div>`;
   }
 
@@ -474,6 +519,7 @@
 
     return `
       ${declineReasonBanner(d.rejection_reason, d.rejection_notes)}
+      ${documentsStorageBanner(d)}
       <div class="review-summary-head">
         <div><span class="section-label">Agency Review</span><h2>${escapeHtml(d.name || d.agency_name || '')}</h2></div>
         ${statusBadge(accountStatus(d))}
@@ -487,6 +533,7 @@
       <h4 class="review-subhead">Submitted documents</h4>
       <div class="doc-preview-grid">
         ${documentPreview(d.id_document, 'Business permit')}
+        ${d.clearance_document ? documentPreview(d.clearance_document, 'Clearance / supporting document') : ''}
       </div>
       ${renderAdminChatBlock(d, 'agency')}`;
   }
@@ -513,6 +560,7 @@
     const residential = d.residential_address || d.residentialAddress || '';
     return `
       ${declineReasonBanner(d.rejection_reason, d.rejection_notes)}
+      ${documentsStorageBanner(d)}
       <div class="review-summary-head">
         <div><span class="section-label">Client Background Check</span><h2>${escapeHtml(d.name)}</h2></div>
         ${statusBadge(accountStatus(d))}

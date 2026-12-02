@@ -37,8 +37,10 @@
       <strong>First admin (one time):</strong><br>
       1. Firebase Console → Authentication → add a user with email and password.<br>
       2. Firestore → add document <code>admins/{that user uid}</code> with fields <code>email</code>, <code>name</code>, and <code>role: super_admin</code>.<br>
-      3. Publish <code>firestore.rules</code> and <code>storage.rules</code> from this project. Self-serve admin create is turned off.<br>
-      4. Later admins are created by that super admin inside Super Admin.
+      3. Firebase Console → Build → <strong>Storage</strong> → Get started (create the default bucket if prompted).<br>
+      4. Publish <code>firestore.rules</code> and <code>storage.rules</code> from this project (<code>firebase deploy --only storage,firestore:rules</code>). Self-serve admin create is turned off.<br>
+      5. Registration documents (business permit, IDs) upload to Storage; Firestore stores the download URL so admin can View / Open them.<br>
+      6. Later admins are created by that super admin inside Super Admin.
     </div>
 
     <div class="step">

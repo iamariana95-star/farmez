@@ -551,7 +551,7 @@
     </div>
 
     <script src="js/firebase-shim.js"></script>
-    <script type="module" src="js/firebase-api-bridge.js?v=20261202reg"></script>
+    <script type="module" src="js/firebase-api-bridge.js?v=20261202docs"></script>
     <script src="js/session-guard.js?v=20261002ab"></script>
     <script src="js/account-status.js?v=20261002aa"></script>
     <script src="js/farmez-labor-types.js"></script>
@@ -795,10 +795,14 @@
                                     });
                                 }
                             } catch (e) { /* non-blocking */ }
-                            showToast('Registration submitted. Waiting for admin verification...');
+                            if (data.documents_need_reupload || data.documents_storage === 'local_fallback' || data.documents_storage === 'partial') {
+                                showToast('Account created, but the permit stayed on this device. Enable Firebase Storage, then use Re-submit Documents on your pending dashboard so admin can open it.', true);
+                            } else {
+                                showToast('Registration submitted. Waiting for admin verification...');
+                            }
                             setTimeout(() => {
                                 window.location.href = 'Agency_Dashboard.html';
-                            }, 800);
+                            }, 1400);
                         } else {
                             showToast(data.message || 'Registration failed', true);
                             resetRegisterBtn();

@@ -19,12 +19,13 @@ import {
   ref, uploadBytes, getDownloadURL
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-storage.js";
 
-/* ID files go to Cloud Storage. Local data URLs are only a fallback if upload fails. */
+/* ID files go to Cloud Storage. Local data URLs / markers are only a soft fallback if upload fails. */
 const USE_CLOUD_STORAGE = true;
 /** Keep embedded data URLs tiny so multi-doc profiles stay under Firestore's 1MB limit. */
-const EMBEDDED_DOC_MAX_CHARS = 100000;
+const EMBEDDED_DOC_MAX_CHARS = 180000;
 const PROFILE_WRITE_ATTEMPTS = 3;
 const PROFILE_WRITE_TIMEOUT_MS = 25000;
+const STORAGE_UPLOAD_ATTEMPTS = 3;
 
 /* ─── helpers ─── */
 
@@ -106,9 +107,63 @@ function readFileAsDataUrl(file) {
   });
 }
 
-/** Shrink images so Firestore docs stay under the 1MB limit and registration stays fast. */
-async function compressImageFile(file, maxEdge = 960, quality = 0.72) {
-  if (!file || !String(file.type || "").startsWith("image/")) return null;
+function looksLikeImageFile(file) {
+  const type = String((file && file.type) || "").toLowerCase();
+  if (type.startsWith("image/")) return true;
+  const name = String((file && file.name) || "").toLowerCase();
+  return /\.(png|jpe?g|webp|gif|heic)$/i.test(name);
+}
+
+/** Infer MIME so Storage rules (image/*|application/pdf) are not tripped by empty Windows MIME types. */
+function inferContentType(file) {
+  const type = String((file && file.type) || "").trim().toLowerCase();
+  if (type.startsWith("image/") || type === "application/pdf" || type === "application/x-pdf") {
+    return type === "application/x-pdf" ? "application/pdf" : type;
+  }
+  const name = String((file && file.name) || "").toLowerCase();
+  if (name.endsWith(".pdf")) return "application/pdf";
+  if (name.endsWith(".png")) return "image/png";
+  if (/\.jpe?g$/.test(name)) return "image/jpeg";
+  if (name.endsWith(".webp")) return "image/webp";
+  if (name.endsWith(".gif")) return "image/gif";
+  if (name.endsWith(".heic")) return "image/heic";
+  return type || "application/octet-stream";
+}
+
+function friendlyStorageError(err) {
+  const code = String((err && err.code) || "");
+  const raw = String((err && err.message) || err || "");
+  const blob = `${code} ${raw}`.toLowerCase();
+  if (/unauthorized|permission-denied|403|forbidden/.test(blob)) {
+    return "Document upload was blocked by Storage security rules. In Firebase Console → Storage → Rules, publish the project storage.rules, then retry.";
+  }
+  if (/bucket|not-found|404|does not exist|storage\/unknown|firebase storage has not been set up|err_failed/.test(blob)) {
+    return "Firebase Storage is not enabled (or the bucket is missing). In Firebase Console → Build → Storage → Get started, then publish storage.rules and retry upload.";
+  }
+  if (/quota|resource-exhausted/.test(blob)) {
+    return "Storage quota was exceeded. Try a smaller file, or free space in the Firebase project, then retry.";
+  }
+  if (/network|unavailable|timeout|timed out|retry-limit/.test(blob)) {
+    return "Document upload timed out or lost connection. Check your network and try again.";
+  }
+  return raw.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?$/i, "Document upload failed ($1).") || "Document upload to cloud storage failed.";
+}
+
+function isLocalDocRef(value) {
+  return typeof value === "string" && (/^localdoc:\/\//i.test(value) || /^pending:\/\//i.test(value));
+}
+
+function isCloudDocUrl(value) {
+  return typeof value === "string" && /^https?:\/\//i.test(value);
+}
+
+function isEmbeddedDocUrl(value) {
+  return typeof value === "string" && /^data:/i.test(value);
+}
+
+/** Shrink images for Storage retry / local Firestore preview. */
+async function compressImageFileToBlob(file, maxEdge = 960, quality = 0.72) {
+  if (!file || !looksLikeImageFile(file)) return null;
   try {
     const bitmap = await createImageBitmap(file);
     const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
@@ -121,10 +176,20 @@ async function compressImageFile(file, maxEdge = 960, quality = 0.72) {
     ctx.drawImage(bitmap, 0, 0, w, h);
     bitmap.close?.();
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-    if (!blob) return null;
-    return readFileAsDataUrl(blob);
+    return blob || null;
   } catch (e) {
     console.warn("Image compress skipped:", e.message || e);
+    return null;
+  }
+}
+
+async function compressImageFile(file, maxEdge = 960, quality = 0.72) {
+  const blob = await compressImageFileToBlob(file, maxEdge, quality);
+  if (!blob) return null;
+  try {
+    return await readFileAsDataUrl(blob);
+  } catch (e) {
+    console.warn("Image data-URL compress skipped:", e.message || e);
     return null;
   }
 }
@@ -133,7 +198,7 @@ function localDocMarker(file) {
   const meta = {
     name: (file && file.name) || "document",
     size: (file && file.size) || 0,
-    type: (file && file.type) || "application/octet-stream",
+    type: inferContentType(file),
     stored: "local"
   };
   return `localdoc://${encodeURIComponent(meta.name)}?size=${meta.size}&type=${encodeURIComponent(meta.type)}`;
@@ -142,14 +207,14 @@ function localDocMarker(file) {
 async function storeDocumentLocally(file) {
   if (!file) return null;
 
-  // Prefer a small compressed preview so registration can finish even if Storage is down.
+  // Prefer a compressed preview so admins can still open image docs when Storage is down.
   // Oversized data URLs previously pushed client profiles over Firestore's 1MB doc limit.
-  const compressed = await compressImageFile(file, 640, 0.55);
+  const compressed = await compressImageFile(file, 720, 0.58);
   if (compressed && compressed.length <= EMBEDDED_DOC_MAX_CHARS) {
     return compressed;
   }
 
-  if (file.size <= 48 * 1024 && String(file.type || "").startsWith("image/")) {
+  if (file.size <= 96 * 1024 && looksLikeImageFile(file)) {
     try {
       const raw = await readFileAsDataUrl(file);
       if (raw && raw.length <= EMBEDDED_DOC_MAX_CHARS) return raw;
@@ -158,8 +223,23 @@ async function storeDocumentLocally(file) {
     }
   }
 
-  // Lightweight marker — registration never blocks on cloud Storage
+  // Lightweight marker — registration can finish, but admin must ask for a Storage re-upload
   return localDocMarker(file);
+}
+
+async function uploadBytesWithRetry(storageRef, data, metadata) {
+  let lastErr;
+  for (let attempt = 1; attempt <= STORAGE_UPLOAD_ATTEMPTS; attempt += 1) {
+    try {
+      await withTimeout(uploadBytes(storageRef, data, metadata), 25000, "Storage upload");
+      return await withTimeout(getDownloadURL(storageRef), 12000, "Storage download URL");
+    } catch (err) {
+      lastErr = err;
+      console.warn(`Storage upload attempt ${attempt}/${STORAGE_UPLOAD_ATTEMPTS} failed:`, err && (err.code || err.message) || err);
+      if (attempt < STORAGE_UPLOAD_ATTEMPTS) await sleep(700 * attempt);
+    }
+  }
+  throw lastErr;
 }
 
 function shrinkProfilePayload(data) {
@@ -220,32 +300,77 @@ async function getExistingProfile(collectionName, uid) {
   }
 }
 
-/** Upload an ID or clearance. Path includes the signed-in user so Storage rules can check it. */
-async function uploadFile(file, folder) {
+/**
+ * Upload an ID / permit / clearance to Firebase Storage.
+ * Path includes the signed-in user so Storage rules can check ownership.
+ * @param {File} file
+ * @param {string} folder e.g. agencies/id_docs
+ * @param {{ requireCloud?: boolean }} [options] requireCloud=true throws instead of local fallback (resubmit)
+ */
+async function uploadFile(file, folder, options = {}) {
   if (!file) return null;
+  const requireCloud = !!(options && options.requireCloud);
   const uid = auth.currentUser && auth.currentUser.uid;
-  if (!USE_CLOUD_STORAGE || !storage || !uid) {
+
+  if (!uid) {
+    if (requireCloud) throw new Error("Sign in again before uploading documents.");
     return storeDocumentLocally(file);
   }
 
-  const type = String(file.type || "");
-  if (type && !/^image\//.test(type) && type !== "application/pdf") {
+  if (!USE_CLOUD_STORAGE || !storage) {
+    if (requireCloud) {
+      throw new Error("Firebase Storage is not available in this browser session. Enable Storage in the Firebase Console, reload, and try again.");
+    }
+    console.warn("Storage unavailable — using local document fallback");
+    return storeDocumentLocally(file);
+  }
+
+  const contentType = inferContentType(file);
+  if (!/^image\//.test(contentType) && contentType !== "application/pdf") {
     throw new Error("Upload a photo or PDF. Other file types are not accepted.");
   }
   if (file.size > 5 * 1024 * 1024) {
     throw new Error("That file is larger than 5 MB. Choose a smaller photo or PDF.");
   }
 
+  const safeName = String(file.name || "document").replace(/[^\w.\-]+/g, "_");
+  const basePath = `${folder}/${uid}`;
+
   try {
-    const safeName = String(file.name || "document").replace(/[^\w.\-]+/g, "_");
-    const path = `${folder}/${uid}/${Date.now()}_${safeName}`;
-    const storageRef = ref(storage, path);
-    await withTimeout(uploadBytes(storageRef, file, { contentType: type || "application/octet-stream" }), 20000, "Storage upload");
-    return await withTimeout(getDownloadURL(storageRef), 10000, "Storage download URL");
-  } catch (e) {
-    console.warn("Storage upload failed — using local document fallback:", e.message || e);
+    const storageRef = ref(storage, `${basePath}/${Date.now()}_${safeName}`);
+    return await uploadBytesWithRetry(storageRef, file, { contentType });
+  } catch (firstErr) {
+    // Retry as compressed JPEG when the original MIME/size/rules path fails for photos.
+    if (/^image\//.test(contentType)) {
+      try {
+        const compressed = await compressImageFileToBlob(file, 1280, 0.78);
+        if (compressed && compressed.size > 0 && compressed.size <= 5 * 1024 * 1024) {
+          const jpgRef = ref(storage, `${basePath}/${Date.now()}_preview.jpg`);
+          return await uploadBytesWithRetry(jpgRef, compressed, { contentType: "image/jpeg" });
+        }
+      } catch (compressErr) {
+        console.warn("Compressed Storage upload also failed:", compressErr.message || compressErr);
+      }
+    }
+
+    console.warn("Storage upload failed — falling back locally:", firstErr && (firstErr.code || firstErr.message) || firstErr);
+    if (requireCloud) {
+      throw new Error(friendlyStorageError(firstErr));
+    }
     return storeDocumentLocally(file);
   }
+}
+
+function documentsNeedReupload(urls) {
+  return (urls || []).some((u) => u && (isLocalDocRef(u) || isEmbeddedDocUrl(u)));
+}
+
+function documentsStorageStatus(urls) {
+  const list = (urls || []).filter(Boolean);
+  if (!list.length) return "none";
+  if (list.every(isCloudDocUrl)) return "cloud";
+  if (list.some(isCloudDocUrl)) return "partial";
+  return "local_fallback";
 }
 
 function normalizeEmail(email) {
@@ -488,11 +613,13 @@ async function registerAgency({ agencyName, contactNumber, email, password, serv
     return sessionFromAgencyProfile(uid, existing, agencyName || existing.agency_name);
   }
 
-  // Resolve docs with timeout/fallback so Auth users are never left without a Firestore profile
+  // Prefer Firebase Storage download URLs so admins can open permits from any machine.
   const [idDocUrl, clearanceDocUrl] = await Promise.all([
     uploadFile(idDocument, "agencies/id_docs"),
     uploadFile(clearanceDocument, "agencies/clearance_docs")
   ]);
+  const docUrls = [idDocUrl, clearanceDocUrl].filter(Boolean);
+  const storageStatus = documentsStorageStatus(docUrls);
 
   const data = {
     uid,
@@ -503,6 +630,8 @@ async function registerAgency({ agencyName, contactNumber, email, password, serv
     job_types:           jobTypes      || [],
     id_document:         idDocUrl,
     clearance_document:  clearanceDocUrl,
+    documents_storage:   storageStatus,
+    documents_need_reupload: documentsNeedReupload(docUrls),
     latitude:            latitude  || null,
     longitude:           longitude || null,
     is_verified:         false,
@@ -542,6 +671,8 @@ async function registerClient({ fullName, contact, email, password, residentialA
     selfieDocument ? uploadFile(selfieDocument, "clients/selfie_docs") : Promise.resolve(""),
     titleDocument ? uploadFile(titleDocument, "clients/title_docs") : Promise.resolve("")
   ]);
+  const docUrls = [idDocUrl, selfieUrl, titleUrl].filter(Boolean);
+  const storageStatus = documentsStorageStatus(docUrls);
 
   // Residential address is contact info only — never treated as verified farm location.
   // farm_location stays empty until the client sets a farm site later (e.g. job posting).
@@ -557,6 +688,8 @@ async function registerClient({ fullName, contact, email, password, residentialA
     id_document:           idDocUrl,
     selfie_document:       selfieUrl || "",
     title_document:        titleUrl || "",
+    documents_storage:     storageStatus,
+    documents_need_reupload: documentsNeedReupload(docUrls),
     agency_id:             null,
     latitude:              latitude  || null,
     longitude:             longitude || null,
@@ -739,5 +872,9 @@ export {
   getSession,
   clearSession,
   saveSession,
-  uploadFile
+  uploadFile,
+  isLocalDocRef,
+  isCloudDocUrl,
+  isEmbeddedDocUrl,
+  friendlyStorageError
 };

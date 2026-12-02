@@ -44,10 +44,19 @@
             });
           }
           options.onSuccess();
-          if (typeof Swal !== 'undefined') Swal.fire('Submitted', 'Documents re-submitted.', 'success');
+          if (typeof Swal !== 'undefined') {
+            Swal.fire('Submitted', 'Documents uploaded to cloud storage. An admin can open them from the verification dashboard.', 'success');
+          }
         })
         .catch(function (err) {
-          if (typeof Swal !== 'undefined') Swal.fire('Error', err.message || 'Could not upload documents.', 'error');
+          var msg = (err && err.message) ? err.message : 'Could not upload documents.';
+          if (typeof Swal !== 'undefined') {
+            Swal.fire({
+              icon: 'error',
+              title: 'Upload failed',
+              html: msg + '<br><br><small>If this mentions Storage, open Firebase Console → Build → Storage → Get started, publish <code>storage.rules</code>, then retry.</small>'
+            });
+          }
         })
         .finally(function () {
           if (btn) {

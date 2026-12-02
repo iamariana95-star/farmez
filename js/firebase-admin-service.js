@@ -7,7 +7,7 @@ import {
   getDocument, updateDocument,   queryDocuments, subscribeCollection, getAllAgencies, getAllClients,
   getAllWorkers, getWorkersByAgency, getAllAdmins, createAdmin
 } from "./firebase-db-service.js";
-import { uploadFile } from "./firebase-auth-service.js";
+import { uploadFile, isLocalDocRef, isCloudDocUrl, isEmbeddedDocUrl } from "./firebase-auth-service.js";
 import {
   doc, updateDoc, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
@@ -168,14 +168,37 @@ async function adminUpdateWorker(workerId, data) {
 async function resubmitDocuments(userId, role, files) {
   const col = role === "agency" ? "agencies" : "clients";
   const updates = {};
+  const cloudOpts = { requireCloud: true };
 
   if (files.idDocument) {
-    updates.id_document = await uploadFile(files.idDocument, `${col}/id_docs`);
+    updates.id_document = await uploadFile(files.idDocument, `${col}/id_docs`, cloudOpts);
   }
   if (files.clearanceDocument) {
-    updates.clearance_document = await uploadFile(files.clearanceDocument, `${col}/clearance_docs`);
+    updates.clearance_document = await uploadFile(files.clearanceDocument, `${col}/clearance_docs`, cloudOpts);
+  }
+  if (files.selfieDocument) {
+    updates.selfie_document = await uploadFile(files.selfieDocument, `${col}/selfie_docs`, cloudOpts);
+  }
+  if (files.titleDocument) {
+    updates.title_document = await uploadFile(files.titleDocument, `${col}/title_docs`, cloudOpts);
   }
 
+  const uploaded = [
+    updates.id_document,
+    updates.clearance_document,
+    updates.selfie_document,
+    updates.title_document
+  ].filter(Boolean);
+
+  if (!uploaded.length) {
+    throw new Error("Choose at least one document to upload.");
+  }
+  if (uploaded.some((u) => isLocalDocRef(u) || isEmbeddedDocUrl(u) || !isCloudDocUrl(u))) {
+    throw new Error("Cloud Storage upload did not return a downloadable link. Enable Firebase Storage, publish storage.rules, then try again.");
+  }
+
+  updates.documents_storage = "cloud";
+  updates.documents_need_reupload = false;
   updates.status           = "pending";
   updates.rejection_reason = null;
   updates.rejection_notes  = null;
