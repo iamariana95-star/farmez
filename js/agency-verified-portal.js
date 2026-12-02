@@ -451,21 +451,36 @@
   }
 
   function isNewIncomingRequest(record) {
+    // Only true inbox items — not matched/posted placeholders that already sit elsewhere in the funnel.
     const status = String(record?.status || '');
     const fs = String(record?.flowStatus || '');
-    return ['New Request', 'Under Review', 'Waiting', 'Matched Job'].includes(status)
-      || ['request_sent', 'waiting', 'matched_agencies_found', 'request_posted'].includes(fs);
+    return ['New Request', 'Under Review', 'Waiting'].includes(status)
+      || ['request_sent', 'waiting'].includes(fs);
   }
 
   function sortRequestsNewestFirst(rows) {
+    // Pin New Request / incoming first, then newest received/created within each group.
     return [...(rows || [])].sort((a, b) => {
-      const diff = requestRecencyTime(b) - requestRecencyTime(a);
-      if (diff !== 0) return diff;
       const aNew = isNewIncomingRequest(a) ? 1 : 0;
       const bNew = isNewIncomingRequest(b) ? 1 : 0;
       if (bNew !== aNew) return bNew - aNew;
+      const diff = requestRecencyTime(b) - requestRecencyTime(a);
+      if (diff !== 0) return diff;
       return String(b.flowId || b.id || '').localeCompare(String(a.flowId || a.id || ''));
     });
+  }
+
+  function agencyRequestStatusLabel(record) {
+    const Flow = flowApi();
+    if (Flow?.getAgencyLabel && record?.flowStatus) {
+      const labeled = Flow.getAgencyLabel(record.flowStatus, record.underReview);
+      if (labeled && labeled !== record.flowStatus) return labeled;
+    }
+    const raw = String(record?.status || record?.flowStatus || '').trim();
+    if (!raw) return 'Unknown';
+    if (!/[_-]/.test(raw) && /[a-z]/.test(raw) && /[A-Z]/.test(raw)) return raw; // already Title Case-ish
+    if (!/[_-]/.test(raw) && !/^[a-z0-9]+$/.test(raw)) return raw;
+    return raw.replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
   }
 
   function syncRequestsFromFlow() {
@@ -1735,10 +1750,13 @@
     const tbody = document.getElementById('dashboardRequestsPreview');
     if (!tbody) return;
     const rows = sortRequestsNewestFirst(state.requests).slice(0, 4);
-    tbody.innerHTML = rows.length ? rows.map((r) => `
+    tbody.innerHTML = rows.length ? rows.map((r) => {
+      const statusText = agencyRequestStatusLabel(r);
+      return `
       <tr class="confirm-row" role="button" tabindex="0" data-action="view-request" data-id="${escapeHtml(r.flowId || r.id)}">
       <td>${escapeHtml(r.clientName)}</td><td>${escapeHtml(r.jobTitle)}</td><td>${r.workersNeeded}</td>
-      <td><span class="status-badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span></td></tr>`).join('')
+      <td><span class="status-badge ${statusClass(statusText)}">${escapeHtml(statusText)}</span></td></tr>`;
+    }).join('')
       : '<tr><td colspan="4" class="empty-note">No client requests yet.</td></tr>';
   }
 
@@ -1845,15 +1863,18 @@
     );
     // Always pin newest / new requests at the top after filter toolbar sort.
     rows = sortRequestsNewestFirst(rows);
-    tbody.innerHTML = rows.length ? rows.map((r) => `
+    tbody.innerHTML = rows.length ? rows.map((r) => {
+      const statusText = agencyRequestStatusLabel(r);
+      return `
       <tr class="confirm-row" role="button" tabindex="0" aria-label="Review ${escapeHtml(r.clientName)} request" data-action="view-request" data-id="${escapeHtml(r.flowId || r.id)}">
         <td>${escapeHtml(shortRequestCode(r))}</td><td>${escapeHtml(r.clientName)}</td><td>${escapeHtml(r.jobTitle)}${alsoAssignedNote(r)}</td>
         <td>${escapeHtml(r.workType)}</td><td>${locationHtml(r)}</td><td>${r.workersNeeded}</td>
         <td>${formatPesoRate(r.hourlyRate)}</td><td>${formatDate(r.startDate || r.dateNeeded)}</td><td>${formatDate(r.endDate) || '—'}</td>
-        <td><span class="status-badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span>${r.flowStatus && flowApi()?.lifecycleLabel ? `<div style="font-size:11px;color:#1f7b3e;margin-top:4px;">${escapeHtml(flowApi().lifecycleLabel(r.flowStatus))}</div>` : ''}</td>
+        <td><span class="status-badge ${statusClass(statusText)}">${escapeHtml(statusText)}</span></td>
         <td>${requestAttendanceSummaryHtml(r)}</td>
         <td class="action-cell">${jobPostingActions(r)}</td>
-      </tr>`).join('')
+      </tr>`;
+    }).join('')
       : '<tr><td colspan="12" class="empty-cell">No client requests for this filter.</td></tr>';
     fillCityLabels(tbody);
   }
@@ -1873,8 +1894,9 @@
     const actions = document.getElementById('requestDetailActions');
     if (!modal || !body || !actions) return;
 
+    const detailStatus = agencyRequestStatusLabel(r);
     if (title) title.textContent = r.jobTitle;
-    if (subtitle) subtitle.textContent = `${shortRequestCode(r)} · ${r.status}`;
+    if (subtitle) subtitle.textContent = `${shortRequestCode(r)} · ${detailStatus}`;
     body.innerHTML = `
       <div><dt>Client</dt><dd>${escapeHtml(r.clientName)}</dd></div>
       <div><dt>Job Title</dt><dd>${escapeHtml(r.jobTitle)}</dd></div>
@@ -1889,7 +1911,7 @@
       <div><dt>Clock out</dt><dd>${formatClock(r.endTime) || '—'}</dd></div>
       <div><dt>Daily rate</dt><dd>${formatPesoRate(r.hourlyRate)} per worker</dd></div>
       <div><dt>Experience wanted</dt><dd>${Number(r.experienceYears) || 0} years</dd></div>
-      <div><dt>Status</dt><dd><span class="status-badge ${statusClass(r.status)}">${escapeHtml(r.status)}</span></dd></div>
+      <div><dt>Status</dt><dd><span class="status-badge ${statusClass(detailStatus)}">${escapeHtml(detailStatus)}</span></dd></div>
       ${r.estimatedCost != null ? `<div><dt>Offered cost</dt><dd>₱${Number(r.estimatedCost).toLocaleString('en-PH')}</dd></div>` : ''}
       ${(r.alsoAssigned || []).length ? `<div style="grid-column:1/-1;"><dt>Also assigned</dt><dd>${escapeHtml((r.alsoAssigned || []).map((item) => item.label || item.jobId).join(', '))}</dd></div>` : ''}
       <div style="grid-column:1/-1;"><dt>Skills</dt><dd>${escapeHtml((r.skills || []).join(', ') || r.workType)}</dd></div>`;
@@ -2114,15 +2136,16 @@
       : '';
     const male = Number.isFinite(maleVal) ? Math.max(0, Math.floor(maleVal)) : '';
     const female = Number.isFinite(femaleVal) ? Math.max(0, Math.floor(femaleVal)) : '';
-    return `<div class="crew-gender-plan" data-flow-id="${flowId}">
-      <p class="match-crew-note">Split the ${cap} requested worker${cap === 1 ? '' : 's'} by gender (optional). Male + female should total ${cap}.</p>
+    return `<div class="crew-gender-plan" data-flow-id="${flowId}" data-gender-plan="1">
+      <p class="crew-gender-title">Male / Female workers</p>
+      <p class="match-crew-note">Optional split for the ${cap} requested worker${cap === 1 ? '' : 's'}. Male + female should total ${cap}. Suggestions below follow these counts when set.</p>
       <div class="crew-gender-row">
-        <label class="crew-gender-field">Male workers
-          <input type="number" min="0" step="1" class="crew-gender-male" inputmode="numeric" placeholder="0" value="${male === '' ? '' : male}" aria-label="Male workers count">
+        <label class="crew-gender-field">Male
+          <input type="number" min="0" step="1" class="crew-gender-male" inputmode="numeric" placeholder="e.g. 2" value="${male === '' ? '' : male}" aria-label="Male workers count">
         </label>
-        <div class="crew-gender-divider" role="separator" aria-hidden="true"></div>
-        <label class="crew-gender-field">Female workers
-          <input type="number" min="0" step="1" class="crew-gender-female" inputmode="numeric" placeholder="0" value="${female === '' ? '' : female}" aria-label="Female workers count">
+        <div class="crew-gender-divider" role="separator" aria-label="Male and female divider"></div>
+        <label class="crew-gender-field">Female
+          <input type="number" min="0" step="1" class="crew-gender-female" inputmode="numeric" placeholder="e.g. 1" value="${female === '' ? '' : female}" aria-label="Female workers count">
         </label>
       </div>
     </div>`;
@@ -2143,13 +2166,14 @@
       'View'
     );
     const alreadyDeployed = flowHasCrew(flow);
-    const cap = requestedCrewCap(flow);
+    const cap = requestedCrewCap(flow, record);
     const genderPlan = crewGenderPlanHtml(flow, cap);
     const head = alreadyDeployed
       ? `<div class="match-crew-head"><button type="button" class="btn-outline-sm" disabled>Workers deployed</button></div>`
       : `<div class="match-crew-head"><button type="button" class="btn-outline-sm btn-accept" data-action="deploy-matched">Deploy workers</button></div>`;
+    const capNote = `<p class="match-crew-note" data-worker-cap-note="${cap}">This client asked for ${cap} ${cap === 1 ? 'worker' : 'workers'}. The list below shows at most ${cap} suggestion${cap === 1 ? '' : 's'} — select that many and no more.</p>`;
     if (!pool.length) {
-      return `${head}${note}${genderPlan}<p class="match-worker-empty">No available worker matches this request yet. Add a worker with ${escapeHtml(skills)} to show them here.</p>`;
+      return `${head}${note}${genderPlan}${capNote}<p class="match-worker-empty">No available worker matches this request yet. Add a worker with ${escapeHtml(skills)} to show them here.</p>`;
     }
 
     const maleNeed = Number(flow.maleWorkersNeeded);
@@ -2160,30 +2184,35 @@
 
     let cards = '';
     if (hasGenderPlan) {
-      const maleCap = Math.max(0, Math.floor(maleNeed));
-      const femaleCap = Math.max(0, Math.floor(femaleNeed));
+      const maleCap = Math.min(cap, Math.max(0, Math.floor(maleNeed)));
+      const femaleCap = Math.min(cap - maleCap, Math.max(0, Math.floor(femaleNeed)));
       const males = pool.filter((w) => normalizeGender(w.gender) === 'Male').slice(0, maleCap);
       const females = pool.filter((w) => normalizeGender(w.gender) === 'Female').slice(0, femaleCap);
       const maleCards = males.map((w) => matchWorkerCardHtml(w, record, alreadyDeployed)).join('')
         || '<p class="match-worker-empty">No male workers match this request yet.</p>';
       const femaleCards = females.map((w) => matchWorkerCardHtml(w, record, alreadyDeployed)).join('')
         || '<p class="match-worker-empty">No female workers match this request yet.</p>';
-      cards = `<div class="crew-gender-suggestions">
-        <div class="crew-gender-block"><h4>Suggested male (${males.length}/${maleCap})</h4>${maleCards}</div>
+      cards = `<div class="crew-gender-suggestions" data-suggested-count="${males.length + females.length}">
+        <div class="crew-gender-block"><h4>Male (${males.length}/${maleCap})</h4>${maleCards}</div>
         <div class="crew-gender-divider is-block" role="separator" aria-hidden="true"></div>
-        <div class="crew-gender-block"><h4>Suggested female (${females.length}/${femaleCap})</h4>${femaleCards}</div>
+        <div class="crew-gender-block"><h4>Female (${females.length}/${femaleCap})</h4>${femaleCards}</div>
       </div>`;
     } else {
       // Cap the suggested list to the client's requested headcount (e.g. 3 → show 3).
-      const matches = pool.slice(0, cap);
-      cards = matches.map((worker) => matchWorkerCardHtml(worker, record, alreadyDeployed)).join('');
+      const matches = pool.slice(0, Math.max(1, cap));
+      cards = `<div data-suggested-count="${matches.length}">${matches.map((worker) => matchWorkerCardHtml(worker, record, alreadyDeployed)).join('')}</div>`;
     }
 
-    return `${head}${note}${genderPlan}<div data-worker-cap="${cap}"><p class="match-crew-note">This client asked for ${cap} ${cap === 1 ? 'worker' : 'workers'}. Suggestions below are limited to that count — select that many and no more.</p>${cards}</div>`;
+    return `${head}${note}${genderPlan}<div data-worker-cap="${cap}">${capNote}${cards}</div>`;
   }
 
-  function requestedCrewCap(flow) {
-    const count = Number(flow?.workersNeeded);
+  function requestedCrewCap(flow, record) {
+    const count = Number(
+      flow?.workersNeeded
+      ?? flow?.workers_needed
+      ?? record?.workersNeeded
+      ?? record?.workers_needed
+    );
     return Number.isFinite(count) && count > 0 ? Math.floor(count) : 1;
   }
 

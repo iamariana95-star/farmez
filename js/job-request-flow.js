@@ -797,11 +797,19 @@
     return CLIENT_LABELS[flowStatus] || flowStatus;
   }
 
+  function humanizeFlowStatus(flowStatus) {
+    const raw = String(flowStatus || '').trim();
+    if (!raw) return 'Unknown';
+    if (AGENCY_LABELS[raw]) return AGENCY_LABELS[raw];
+    return raw.replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+
   function getAgencyLabel(flowStatus, underReview) {
     if (flowStatus === FLOW.REQUEST_SENT && underReview) return 'Under Review';
     if (flowStatus === FLOW.CONTRACT_PENDING) return 'Ready to Deploy';
     if (flowStatus === FLOW.AGREEMENT_CONFIRMED) return 'Ready to Deploy';
-    return AGENCY_LABELS[flowStatus] || flowStatus;
+    if (AGENCY_LABELS[flowStatus]) return AGENCY_LABELS[flowStatus];
+    return humanizeFlowStatus(flowStatus);
   }
 
   function resolveAgencyCatalogId(agencyName, sessionId) {
