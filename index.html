@@ -483,7 +483,8 @@
                 <a href="#how">How it works</a>
             </nav>
             <div class="header-actions">
-                <button type="button" class="btn btn-green" id="getStartedBtn">Log in</button>
+                <a class="btn btn-ghost" href="Client_login.html">Client login</a>
+                <a class="btn btn-green" href="Agency_login.html">Agency login</a>
             </div>
         </div>
     </header>
@@ -643,13 +644,13 @@
                 <div>
                     <h4>Farm owners</h4>
                     <a href="Client_Registration.html">Register</a>
-                    <a href="#" class="open-login">Log in</a>
+                    <a href="Client_login.html">Client login</a>
                     <a href="#how">How a job moves</a>
                 </div>
                 <div>
                     <h4>Agencies</h4>
                     <a href="Agency_registration.html">Join</a>
-                    <a href="#" class="open-login">Log in</a>
+                    <a href="Agency_login.html">Agency login</a>
                     <a href="beta-smoke.html">Beta checklist</a>
                 </div>
             </div>
@@ -666,16 +667,16 @@
             <div class="modal-title" id="modalTitle">Welcome to FarmEZ</div>
             <div class="modal-sub">Choose Client or Agency to continue</div>
             <div class="modal-role-grid" id="roleGrid">
-                <div class="role-option-card" data-role="client">
+                <a class="role-option-card" data-role="client" href="Client_login.html" style="text-decoration:none;color:inherit;">
                     <div class="role-icon-large"><i class="fas fa-tractor"></i></div>
                     <div class="role-name-large">Farm Client</div>
                     <div class="role-desc-large">Post labor requests, track deployments &amp; access analytics.</div>
-                </div>
-                <div class="role-option-card" data-role="agency">
+                </a>
+                <a class="role-option-card" data-role="agency" href="Agency_login.html" style="text-decoration:none;color:inherit;">
                     <div class="role-icon-large"><i class="fas fa-handshake"></i></div>
                     <div class="role-name-large">Labor Agency</div>
                     <div class="role-desc-large">Manage worker pools, assignments &amp; compliance.</div>
-                </div>
+                </a>
             </div>
             <button class="confirm-login-btn" id="confirmLoginBtn" disabled>Continue</button>
             <div class="role-feedback" id="loginFeedback"></div>
@@ -696,7 +697,10 @@
         }
 
         roleCards.forEach(card => {
-            card.addEventListener('click', () => {
+            card.addEventListener('click', (event) => {
+                // Direct href cards navigate immediately; keep select UX for any leftover buttons.
+                if (card.tagName === 'A' && card.getAttribute('href')) return;
+                event.preventDefault();
                 clearSelected();
                 card.classList.add('selected');
                 selectedRoleValue = card.getAttribute('data-role');

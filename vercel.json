@@ -1,0 +1,24 @@
+{
+  "redirects": [
+    {
+      "source": "/client-login",
+      "destination": "/Client_login.html",
+      "permanent": false
+    },
+    {
+      "source": "/agency-login",
+      "destination": "/Agency_login.html",
+      "permanent": false
+    },
+    {
+      "source": "/Client_Login.html",
+      "destination": "/Client_login.html",
+      "permanent": false
+    },
+    {
+      "source": "/Agency_Login.html",
+      "destination": "/Agency_login.html",
+      "permanent": false
+    }
+  ]
+}
