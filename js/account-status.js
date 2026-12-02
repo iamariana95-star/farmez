@@ -157,8 +157,18 @@ function persistAgencySession(user, email) {
     latitude: user.latitude || kept.latitude || null,
     longitude: user.longitude || kept.longitude || null,
     is_verified: status === 'approved' ? true : (user.is_verified || false),
-    status
+    status,
+    // Preserve seed markers so DEMO-W gating still works for @farmez.test accounts.
+    seed: user.seed === true || kept.seed === true || undefined,
+    seeded: user.seeded === true || kept.seeded === true || undefined,
   };
+  if (record.seed !== true) delete record.seed;
+  if (record.seeded !== true) delete record.seeded;
+  // Prevent leftover client seed sessions from failing agency seed-gates open.
+  localStorage.removeItem('farmez_user');
+  localStorage.removeItem('farmez_logged_in');
+  localStorage.removeItem('farmez_user_role');
+  localStorage.removeItem('farmez_client_session_expires');
   localStorage.setItem('farmez_role', 'agency');
   localStorage.setItem('farmez_agency_logged_in', 'true');
   localStorage.setItem('farmez_agency', JSON.stringify(record));

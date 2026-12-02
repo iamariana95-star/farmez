@@ -2,12 +2,20 @@
  * Demo workforce seed for descriptive analytics (Objective 3).
  * Uses DEMO-W-* IDs so agency dropSampleWorkers (WRK-*) does not strip them.
  * Seeds workers + attendance/progress history into localStorage when the pool is empty.
+ *
+ * IMPORTANT: Real (non-seed) agencies must stay empty. Seeding is allow-list only:
+ * seed:true / seeded:true / *@farmez.test. Missing fields mean NOT a seed account.
  */
 (function (global) {
   'use strict';
 
   const SEED_FLAG_PREFIX = 'farmez_workforce_seed_v1_';
   const RATINGS_KEY = 'farmez_agency_ratings';
+  const SAMPLE_WORKER_IDS = new Set([
+    'WRK-001', 'WRK-002',
+    'WRK-101', 'WRK-102', 'WRK-103', 'WRK-104', 'WRK-105', 'WRK-106',
+    'WRK-107', 'WRK-108', 'WRK-109', 'WRK-110', 'WRK-111',
+  ]);
 
   function ymdDaysAgo(days) {
     const d = new Date();
@@ -171,6 +179,7 @@
         location: `${city}, ${province}`,
         createdAt: isoDaysAgo(40 + index),
         agencyId,
+        agency_id: agencyId,
         workAttendance: today ? { date: today.date, mark: today.attendance } : null,
         deployment: deployed
           ? {
@@ -191,23 +200,33 @@
             dailyLog: row.status === 'Available' ? log.slice(0, 5) : [],
           },
         _seed: true,
+        seed: true,
       };
     });
   }
 
   function isDemoWorker(worker) {
     if (!worker) return false;
-    if (worker._seed === true) return true;
-    return String(worker.id || '').startsWith('DEMO-W-');
+    if (worker._seed === true || worker.seed === true || worker.seeded === true) return true;
+    const id = String(worker.id || worker.firestoreId || '');
+    if (!id) return false;
+    if (id.startsWith('DEMO-W-')) return true;
+    if (id.startsWith('seed_worker_')) return true;
+    if (SAMPLE_WORKER_IDS.has(id)) return true;
+    if (/^a\d{2}w\d{2}$/i.test(id)) return true;
+    return false;
   }
 
   function isDemoRating(row) {
     if (!row) return false;
     const jobId = String(row.jobId || '');
-    return jobId.startsWith('demo_job_') || row._seed === true;
+    return jobId.startsWith('demo_job_') || row._seed === true || row.seed === true;
   }
 
-  /** Seed accounts only (seed:true / @farmez.test). Real registrations must stay empty. */
+  /**
+   * Seed accounts only — allow-list. Missing seed/email fields means NOT a seed account
+   * (registration profiles omit those fields; that must fail closed for seeding).
+   */
   function isSeedAccount(record) {
     if (!record || typeof record !== 'object') return false;
     if (record.seed === true || record.seeded === true) return true;
@@ -215,6 +234,21 @@
     if (!email) return false;
     if (email.endsWith('@farmez.test')) return true;
     return /^(client|agency)\d{2}@farmez\.test$/i.test(email);
+  }
+
+  function workerAgencyId(worker) {
+    if (!worker || typeof worker !== 'object') return '';
+    return String(worker.agencyId || worker.agency_id || worker.agencyUid || '').trim();
+  }
+
+  /** Keep only workers that belong to this agency (or have no owner stamp yet). */
+  function belongsToAgency(worker, agencyId) {
+    if (!worker) return false;
+    const owner = workerAgencyId(worker);
+    const id = String(agencyId || '').trim();
+    if (!id) return !owner;
+    if (!owner) return true;
+    return owner === id;
   }
 
   function seedAgencyRatings(agencyId) {
@@ -257,29 +291,101 @@
     return `${SEED_FLAG_PREFIX}${agencyId || 'session'}`;
   }
 
-  /** Remove DEMO-W-* workers and demo ratings for a real (non-seed) agency. */
+  function readWorkersKey(key) {
+    try {
+      const list = JSON.parse(localStorage.getItem(key) || '[]') || [];
+      return Array.isArray(list) ? list : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function writeWorkersKey(key, list) {
+    try {
+      localStorage.setItem(key, JSON.stringify(Array.isArray(list) ? list : []));
+    } catch (e) { /* ignore */ }
+  }
+
+  /**
+   * Sanitize a roster for a real agency: drop demo/seed rows and foreign agency_id rows.
+   * Does not invent workers. Safe to run repeatedly.
+   */
+  function sanitizeAgencyRoster(workers, agencyId, options) {
+    const allowDemo = !!(options && options.allowDemo);
+    const id = String(agencyId || '').trim();
+    return (Array.isArray(workers) ? workers : []).filter((worker) => {
+      if (!worker) return false;
+      if (!allowDemo && isDemoWorker(worker)) return false;
+      if (id && !belongsToAgency(worker, id)) return false;
+      return true;
+    });
+  }
+
+  /** Clear leaked global/session worker keys that older builds used as fallbacks. */
+  function clearLeakedWorkerKeys(agencyId) {
+    const drop = [
+      'farmez_agency_workers',
+      'farmez_agency_session_workers',
+      seedFlagKey('session'),
+      seedFlagKey(''),
+    ];
+    if (agencyId) drop.push(seedFlagKey(agencyId));
+    drop.forEach((key) => {
+      try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
+    });
+  }
+
+  /**
+   * Remove DEMO-W-* / seed workers and demo ratings for a real (non-seed) agency.
+   * Also wipes leaked session/global keys so recoverWorkers cannot rehydrate them.
+   */
   function clearAgencyDemoWorkforce(agencyId) {
     const id = agencyId || 'session';
     let removed = 0;
     try {
       const key = workersStorageKey(id);
-      const current = JSON.parse(localStorage.getItem(key) || '[]') || [];
-      const keep = (Array.isArray(current) ? current : []).filter((w) => !isDemoWorker(w));
-      removed = (Array.isArray(current) ? current.length : 0) - keep.length;
-      localStorage.setItem(key, JSON.stringify(keep));
+      const current = readWorkersKey(key);
+      const keep = sanitizeAgencyRoster(current, id, { allowDemo: false });
+      removed = current.length - keep.length;
+      writeWorkersKey(key, keep);
+      localStorage.removeItem(seedFlagKey(id));
+    } catch (e) { /* ignore */ }
+    clearLeakedWorkerKeys(id);
+    clearDemoAgencyRatings(id);
+    return { cleared: true, removed, reason: 'not_seed_account' };
+  }
+
+  /**
+   * Force a clean local roster for a non-seed agency. Call on every portal init.
+   * Strips DEMO-W / seed / foreign-agency rows; keeps real workers this agency added.
+   * Never seeds. Never writes demo rows back.
+   */
+  function forceEmptyNonSeedRoster(agencyId) {
+    const id = agencyId || 'session';
+    clearLeakedWorkerKeys(id);
+    let removed = 0;
+    let kept = 0;
+    try {
+      const key = workersStorageKey(id);
+      const current = readWorkersKey(key);
+      const next = sanitizeAgencyRoster(current, id, { allowDemo: false });
+      removed = current.length - next.length;
+      kept = next.length;
+      writeWorkersKey(key, next);
       localStorage.removeItem(seedFlagKey(id));
     } catch (e) { /* ignore */ }
     clearDemoAgencyRatings(id);
-    return { cleared: true, removed };
+    return { cleared: true, emptied: kept === 0, removed, kept, reason: 'force_empty_non_seed' };
   }
 
   function ensureAgencyWorkforceSeed(options) {
     const agencyId = options?.agencyId || 'session';
     const force = !!options?.force;
     const account = options?.account || null;
-    // Never inject demo roster/ratings into newly registered agencies.
+    // Default-deny: registration profiles lack seed fields — that must NOT seed.
     if (!force && !isSeedAccount(account)) {
-      return Object.assign({ seeded: false, reason: 'not_seed_account' }, clearAgencyDemoWorkforce(agencyId));
+      // Strip demo/foreign rows; do not inject a roster.
+      return forceEmptyNonSeedRoster(agencyId);
     }
 
     const flag = seedFlagKey(agencyId);
@@ -334,6 +440,10 @@
   global.FarmEZWorkforceSeed = {
     ensureAgencyWorkforceSeed,
     clearAgencyDemoWorkforce,
+    forceEmptyNonSeedRoster,
+    sanitizeAgencyRoster,
+    belongsToAgency,
+    workerAgencyId,
     isSeedAccount,
     isDemoWorker,
     demoWorkers,

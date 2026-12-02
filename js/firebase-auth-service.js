@@ -42,6 +42,11 @@ function saveSession(role, userData) {
   delete safe.created_at;
   localStorage.setItem("farmez_role", role);
   if (role === "agency") {
+    // Drop leftover client seed sessions so agency seed-gates cannot fail open.
+    localStorage.removeItem("farmez_user");
+    localStorage.removeItem("farmez_logged_in");
+    localStorage.removeItem("farmez_user_role");
+    localStorage.removeItem("farmez_client_session_expires");
     localStorage.setItem("farmez_agency_logged_in", "true");
     localStorage.setItem("farmez_agency", JSON.stringify(safe));
     localStorage.setItem("farmez_current_agency", JSON.stringify(safe));
@@ -59,6 +64,11 @@ function saveSession(role, userData) {
     stampSavedRole(role);
     return;
   }
+  // Drop leftover agency sessions when a client signs in.
+  localStorage.removeItem("farmez_agency");
+  localStorage.removeItem("farmez_agency_logged_in");
+  localStorage.removeItem("farmez_current_agency");
+  localStorage.removeItem("farmez_agency_session_expires");
   localStorage.setItem("farmez_logged_in", "true");
   localStorage.setItem("farmez_user_role", role || "client");
   localStorage.setItem("farmez_user", JSON.stringify(safe));

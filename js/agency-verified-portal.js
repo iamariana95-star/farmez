@@ -61,28 +61,70 @@
   function isDemoWorkerRow(worker) {
     if (window.FarmEZWorkforceSeed?.isDemoWorker) return window.FarmEZWorkforceSeed.isDemoWorker(worker);
     if (!worker) return false;
-    if (worker._seed === true) return true;
-    return String(worker.id || '').startsWith('DEMO-W-');
+    if (worker._seed === true || worker.seed === true || worker.seeded === true) return true;
+    const id = String(worker.id || worker.firestoreId || '');
+    if (id.startsWith('DEMO-W-') || id.startsWith('seed_worker_')) return true;
+    if (SAMPLE_WORKER_IDS.has(id)) return true;
+    if (/^a\d{2}w\d{2}$/i.test(id)) return true;
+    return false;
   }
 
+  /**
+   * Seed gate for THIS agency only. Do not consult farmez_user — a leftover seed
+   * client session on the same browser previously failed the gate open and kept DEMO-W.
+   */
   function isSeedAgencyAccount() {
     const session = getAgencySession();
     if (window.FarmEZWorkforceSeed?.isSeedAccount?.(session)) return true;
-    try {
-      const user = JSON.parse(localStorage.getItem('farmez_user') || '{}');
-      if (window.FarmEZWorkforceSeed?.isSeedAccount?.(user)) return true;
-    } catch (e) { /* ignore */ }
-    return false;
+    if (session && (session.seed === true || session.seeded === true)) return true;
+    const email = String(session?.email || '').trim().toLowerCase();
+    return !!email && email.endsWith('@farmez.test');
+  }
+
+  function workerOwnerId(worker) {
+    if (window.FarmEZWorkforceSeed?.workerAgencyId) return window.FarmEZWorkforceSeed.workerAgencyId(worker);
+    return String(worker?.agencyId || worker?.agency_id || worker?.agencyUid || '').trim();
+  }
+
+  function workerBelongsHere(worker) {
+    const agencyId = String(getAgencyId() || '').trim();
+    if (window.FarmEZWorkforceSeed?.belongsToAgency) {
+      return window.FarmEZWorkforceSeed.belongsToAgency(worker, agencyId);
+    }
+    const owner = workerOwnerId(worker);
+    if (!agencyId) return !owner;
+    if (!owner) return true;
+    return owner === agencyId;
   }
 
   function dropSampleWorkers(workers) {
     const allowDemo = isSeedAgencyAccount();
+    const agencyId = getAgencyId();
+    if (window.FarmEZWorkforceSeed?.sanitizeAgencyRoster) {
+      return window.FarmEZWorkforceSeed.sanitizeAgencyRoster(workers, agencyId, { allowDemo });
+    }
     return (Array.isArray(workers) ? workers : []).filter((w) => {
       if (!w) return false;
       if (SAMPLE_WORKER_IDS.has(String(w.id || ''))) return false;
       if (!allowDemo && isDemoWorkerRow(w)) return false;
+      if (!workerBelongsHere(w)) return false;
       return true;
     });
+  }
+
+  /** Non-seed agencies: strip demo/foreign rows and leaked keys; keep real local workers. */
+  function enforceEmptyNonSeedRoster() {
+    if (isSeedAgencyAccount()) return false;
+    const agencyId = getAgencyId();
+    try {
+      window.FarmEZWorkforceSeed?.forceEmptyNonSeedRoster?.(agencyId);
+    } catch (e) { /* optional */ }
+    try {
+      ['farmez_agency_workers', 'farmez_agency_session_workers'].forEach((key) => localStorage.removeItem(key));
+      if (agencyId) localStorage.removeItem(`farmez_workforce_seed_v1_${agencyId}`);
+    } catch (e) { /* ignore */ }
+    state.workers = dropSampleWorkers(recoverWorkers(getStorageKeys()));
+    return true;
   }
 
   let state = {
@@ -488,8 +530,10 @@
     const profile = state.profile || {};
     const payload = {};
     if (state.rosterReady) {
-      payload.available_workers = (state.workers || []).filter((worker) => worker.status === 'Available').length;
-      payload.crew = (state.workers || []).slice(0, 80).map(crewSnapshot);
+      const publishable = dropSampleWorkers(state.workers || []);
+      payload.available_workers = publishable.filter((worker) => worker.status === 'Available').length;
+      // Never write DEMO-W / foreign orphans back onto the agency doc.
+      payload.crew = publishable.slice(0, 80).map(crewSnapshot);
     }
     if (Array.isArray(profile.serviceAreas) && profile.serviceAreas.length) payload.service_areas = profile.serviceAreas.slice();
     if (Array.isArray(profile.services) && profile.services.length) payload.job_types = profile.services.slice();
@@ -813,19 +857,40 @@
         const rows = await window.farmezAPI.getWorkersByAgency(id);
         remoteWorkers = (rows || []).map((row) => {
           const worker = workerFromRemote(row);
-          if (worker) worker.firestoreId = String(row.firestoreId || row.id || worker.id || '');
+          if (!worker) return null;
+          worker.firestoreId = String(row.firestoreId || row.id || worker.id || '');
+          // Stamp ownership from the query scope so orphans cannot stick to this roster.
+          if (!worker.agencyId && !worker.agency_id) {
+            worker.agencyId = String(id);
+            worker.agency_id = String(id);
+          }
           return worker;
-        }).filter(Boolean);
+        }).filter((worker) => worker && workerBelongsHere(worker));
       } catch (e) {
         workersReadFailed = true;
       }
     } else if (id) {
       workersReadFailed = true;
     }
+    // agency.crew is a denormalized publish target — filter hard; never trust raw demo rows.
     if (!remoteWorkers.length && remote && Array.isArray(remote.crew)) {
-      remoteWorkers = remote.crew.map(workerFromRemote).filter(Boolean);
+      remoteWorkers = remote.crew.map((row) => {
+        const worker = workerFromRemote(row);
+        if (!worker) return null;
+        if (!worker.agencyId && !worker.agency_id && id) {
+          worker.agencyId = String(id);
+          worker.agency_id = String(id);
+        }
+        return worker;
+      }).filter((worker) => worker && workerBelongsHere(worker));
+    }
+    remoteWorkers = dropSampleWorkers(remoteWorkers);
+    if (!isSeedAgencyAccount()) {
+      remoteWorkers = remoteWorkers.filter((worker) => !isDemoWorkerRow(worker));
     }
     if (!remoteWorkers.length && workersReadFailed) {
+      // Keep whatever local sanitize already produced; do not re-seed.
+      if (!isSeedAgencyAccount()) state.workers = dropSampleWorkers(state.workers || []);
       state.rosterReady = false;
       renderAll();
       refreshAdminProfileNotice();
@@ -833,46 +898,53 @@
       return;
     }
     if (remoteWorkers.length) {
-      const local = state.workers || [];
+      const local = dropSampleWorkers(state.workers || []);
       const localById = new Map(local.map((worker) => [String(worker.id), worker]));
       const remoteIds = new Set(remoteWorkers.map((worker) => String(worker.id)));
-      const merged = remoteWorkers.map((remote) => {
-        const saved = localById.get(String(remote.id));
-        if (!saved) return remote;
-        const contact = (!saved.contact || neatSeedContact(saved)) ? (remote.contact || saved.contact || '') : (saved.contact || remote.contact || '');
-        const skills = Array.isArray(saved.skills) && saved.skills.length ? saved.skills : remote.skills;
+      const merged = remoteWorkers.map((remoteRow) => {
+        const saved = localById.get(String(remoteRow.id));
+        if (!saved) return remoteRow;
+        const contact = (!saved.contact || neatSeedContact(saved)) ? (remoteRow.contact || saved.contact || '') : (saved.contact || remoteRow.contact || '');
+        const skills = Array.isArray(saved.skills) && saved.skills.length ? saved.skills : remoteRow.skills;
         return normalizeWorkerRecord({
-          ...remote,
-          fullName: saved.fullName || remote.fullName,
-          gender: saved.gender || remote.gender || '',
-          street: saved.street || remote.street || '',
-          city: saved.city || remote.city || '',
-          province: saved.province || remote.province || '',
-          location: saved.location || remote.location || '',
+          ...remoteRow,
+          fullName: saved.fullName || remoteRow.fullName,
+          gender: saved.gender || remoteRow.gender || '',
+          street: saved.street || remoteRow.street || '',
+          city: saved.city || remoteRow.city || '',
+          province: saved.province || remoteRow.province || '',
+          location: saved.location || remoteRow.location || '',
           skills,
-          dailyRate: Number(saved.dailyRate) > 0 ? Number(saved.dailyRate) : remote.dailyRate,
-          experience: saved.experience != null && saved.experience !== '' ? saved.experience : remote.experience,
-          notes: saved.notes != null ? saved.notes : (remote.notes || ''),
-          deployment: saved.deployment || remote.deployment || null,
+          dailyRate: Number(saved.dailyRate) > 0 ? Number(saved.dailyRate) : remoteRow.dailyRate,
+          experience: saved.experience != null && saved.experience !== '' ? saved.experience : remoteRow.experience,
+          notes: saved.notes != null ? saved.notes : (remoteRow.notes || ''),
+          deployment: saved.deployment || remoteRow.deployment || null,
           status: ['Deployed', 'Unavailable', 'Inactive'].includes(canonicalStatusName(saved.status))
             ? saved.status
-            : (['Deployed', 'Unavailable', 'Inactive'].includes(canonicalStatusName(remote.status)) ? remote.status : (saved.status || remote.status)),
+            : (['Deployed', 'Unavailable', 'Inactive'].includes(canonicalStatusName(remoteRow.status)) ? remoteRow.status : (saved.status || remoteRow.status)),
           progress: saved.progress,
           unavailableReason: saved.unavailableReason || '',
-          firestoreId: saved.firestoreId || remote.firestoreId || '',
+          firestoreId: saved.firestoreId || remoteRow.firestoreId || '',
+          agencyId: saved.agencyId || remoteRow.agencyId || id || '',
+          agency_id: saved.agency_id || remoteRow.agency_id || id || '',
           contact,
-          phone: contact || remote.phone || '',
+          phone: contact || remoteRow.phone || '',
         });
       });
-      const extras = local.filter((worker) => {
-        if (!worker || remoteIds.has(String(worker.id))) return false;
-        if (SAMPLE_WORKER_IDS.has(String(worker.id))) return false;
-        if (!isSeedAgencyAccount() && isDemoWorkerRow(worker)) return false;
-        return true;
-      });
+      const extras = isSeedAgencyAccount()
+        ? local.filter((worker) => worker && !remoteIds.has(String(worker.id)) && !SAMPLE_WORKER_IDS.has(String(worker.id)))
+        : []; // Real agencies: never keep local-only demo leftovers when cloud roster is authoritative.
       state.workers = dropSampleWorkers(merged.concat(extras));
+    } else if (!isSeedAgencyAccount()) {
+      // Cloud has no workers for this agency: keep only real local rows (never DEMO-W).
+      state.workers = dropSampleWorkers(state.workers || []).filter((worker) => !isDemoWorkerRow(worker));
+      try {
+        if (id) localStorage.setItem(`farmez_agency_${id}_workers`, JSON.stringify(state.workers));
+      } catch (e) { /* ignore */ }
     }
     state.rosterReady = true;
+    // Persist sanitized roster so cleared DEMO-W also overwrite agency.crew in Firestore.
+    try { persistAll(); } catch (e) { /* ignore */ }
     renderAll();
     refreshAdminProfileNotice();
     notifyProfileGaps();
@@ -985,12 +1057,18 @@
         agencyId: getAgencyId(),
         account: getAgencySession(),
       });
-      if (seedResult?.seeded || seedResult?.cleared) {
+      if (!isSeedAgencyAccount()) {
+        // Real agencies: force empty local roster — never keep DEMO-W / foreign rows.
+        enforceEmptyNonSeedRoster();
+      } else if (seedResult?.seeded || seedResult?.cleared) {
         state.workers = recoverWorkers(STORAGE);
-      } else if (!isSeedAgencyAccount()) {
+      } else {
         state.workers = dropSampleWorkers(state.workers);
       }
-    } catch (e) { /* seed optional */ }
+    } catch (e) {
+      if (!isSeedAgencyAccount()) enforceEmptyNonSeedRoster();
+      else state.workers = dropSampleWorkers(state.workers);
+    }
     state.assignments = load(STORAGE.assignments, []);
     if (!Array.isArray(state.assignments)) state.assignments = [];
     state.contracts = load(STORAGE.contracts, []);
@@ -1011,7 +1089,8 @@
     migrateLegacyRequestsToFlow();
     syncRequestsFromFlow();
     pruneOrphanPortalData();
-    state.workers = (state.workers || []).map(normalizeWorkerRecord).filter(Boolean);
+    state.workers = dropSampleWorkers((state.workers || []).map(normalizeWorkerRecord).filter(Boolean));
+    if (!isSeedAgencyAccount()) state.workers = dropSampleWorkers(state.workers);
     clearSavedHarvestOnce();
     releaseWorkersNotYetDeployed();
     syncRosterFromFlows();
@@ -1296,6 +1375,7 @@
   function workerFromRemote(row) {
     if (!row || typeof row !== 'object') return null;
     const fullName = row.fullName || row.name || [row.first_name, row.last_name].filter(Boolean).join(' ');
+    const agencyOwner = String(row.agencyId || row.agency_id || row.agencyUid || '').trim();
     return normalizeWorkerRecord({
       id: String(row.id || ''),
       fullName,
@@ -1315,6 +1395,10 @@
       notes: row.notes || '',
       email: row.email || '',
       firestoreId: row.firestoreId || '',
+      agencyId: agencyOwner,
+      agency_id: agencyOwner,
+      _seed: row._seed === true || row.seed === true || row.seeded === true,
+      seed: row.seed === true || row.seeded === true || row._seed === true,
     });
   }
 
@@ -4905,6 +4989,7 @@
   }
 
   function crewSnapshot(worker) {
+    const agencyOwner = String(getAgencyId() || worker.agencyId || worker.agency_id || '');
     return {
       id: String(worker.id || ''),
       firestoreId: String(worker.firestoreId || ''),
@@ -4921,6 +5006,8 @@
       status: workerStatusBucket(worker) || worker.status || 'Available',
       is_available: workerStatusBucket(worker) === 'Available',
       unavailableReason: String(worker.unavailableReason || '').slice(0, 200),
+      agencyId: agencyOwner,
+      agency_id: agencyOwner,
       workAttendance: worker.workAttendance && worker.workAttendance.date ? {
         date: String(worker.workAttendance.date),
         mark: normalizeAttendance(worker.workAttendance.mark),
@@ -6078,6 +6165,8 @@
           status: 'Available',
           unavailableReason: '',
           deployment: null,
+          agencyId: getAgencyId() || '',
+          agency_id: getAgencyId() || '',
         });
         revealWorkerPool();
         successPopup('Created', 'Worker profile added to Worker Management.');

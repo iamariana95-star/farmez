@@ -115,7 +115,9 @@ async function addWorker(data) {
 const getWorker           = (id)    => getDocument("workers", id);
 const updateWorker        = (id, d) => updateDocument("workers", id, d);
 async function getWorkersByAgency(aid) {
-  const q = query(collection(db, "workers"), where("agency_id", "==", aid));
+  const agencyId = String(aid || "").trim();
+  if (!agencyId) return [];
+  const q = query(collection(db, "workers"), where("agency_id", "==", agencyId));
   const snap = await getDocs(q);
   return snap.docs.map((d) => {
     const data = d.data() || {};
@@ -123,7 +125,13 @@ async function getWorkersByAgency(aid) {
       ...data,
       id: data.id || d.id,
       firestoreId: d.id,
+      agency_id: data.agency_id || agencyId,
+      agencyId: data.agencyId || data.agency_id || agencyId,
     };
+  }).filter((row) => {
+    // Client-side ownership guard — never surface another agency's orphan docs.
+    const owner = String(row.agency_id || row.agencyId || "").trim();
+    return !owner || owner === agencyId;
   });
 }
 const getAllWorkers        = ()      => queryDocuments("workers");
