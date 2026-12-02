@@ -2151,6 +2151,39 @@
     </div>`;
   }
 
+  function parseCrewGenderNeed(value) {
+    // Empty / null means "unset" — do not treat as 0 via Number(null).
+    if (value == null || value === '') return null;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < 0) return null;
+    return Math.floor(n);
+  }
+
+  function workerGenderBucket(worker) {
+    const gender = normalizeGender(worker?.gender);
+    if (gender === 'Male') return 'Male';
+    if (gender === 'Female') return 'Female';
+    return 'Unspecified';
+  }
+
+  function pickGenderMatches(pool, want, genderLabel, usedIds) {
+    if (!want || want <= 0) return [];
+    const exact = [];
+    const soft = [];
+    (pool || []).forEach((worker) => {
+      const id = String(worker?.id || '');
+      if (!id || usedIds.has(id)) return;
+      const bucket = workerGenderBucket(worker);
+      if (bucket === genderLabel) exact.push(worker);
+      else if (bucket === 'Unspecified') soft.push(worker);
+    });
+    // Prefer exact Male/Female, then fill with blank / Prefer-not-to-say so older
+    // rosters without gender still appear when a split is set.
+    const picked = exact.concat(soft).slice(0, want);
+    picked.forEach((worker) => usedIds.add(String(worker.id)));
+    return picked;
+  }
+
   function matchingWorkersHtml(record) {
     const flow = flowApi()?.getFlowById(record.flowId || record.id) || record;
     const pool = (state.workers || [])
@@ -2176,27 +2209,34 @@
       return `${head}${note}${genderPlan}${capNote}<p class="match-worker-empty">No available worker matches this request yet. Add a worker with ${escapeHtml(skills)} to show them here.</p>`;
     }
 
-    const maleNeed = Number(flow.maleWorkersNeeded);
-    const femaleNeed = Number(flow.femaleWorkersNeeded);
-    const hasGenderPlan = Number.isFinite(maleNeed) && Number.isFinite(femaleNeed)
-      && maleNeed >= 0 && femaleNeed >= 0
-      && (maleNeed > 0 || femaleNeed > 0);
+    const maleNeed = parseCrewGenderNeed(flow.maleWorkersNeeded);
+    const femaleNeed = parseCrewGenderNeed(flow.femaleWorkersNeeded);
+    const hasGenderPlan = (maleNeed != null && maleNeed > 0) || (femaleNeed != null && femaleNeed > 0);
 
     let cards = '';
     if (hasGenderPlan) {
-      const maleCap = Math.min(cap, Math.max(0, Math.floor(maleNeed)));
-      const femaleCap = Math.min(cap - maleCap, Math.max(0, Math.floor(femaleNeed)));
-      const males = pool.filter((w) => normalizeGender(w.gender) === 'Male').slice(0, maleCap);
-      const females = pool.filter((w) => normalizeGender(w.gender) === 'Female').slice(0, femaleCap);
-      const maleCards = males.map((w) => matchWorkerCardHtml(w, record, alreadyDeployed)).join('')
-        || '<p class="match-worker-empty">No male workers match this request yet.</p>';
-      const femaleCards = females.map((w) => matchWorkerCardHtml(w, record, alreadyDeployed)).join('')
-        || '<p class="match-worker-empty">No female workers match this request yet.</p>';
-      cards = `<div class="crew-gender-suggestions" data-suggested-count="${males.length + females.length}">
-        <div class="crew-gender-block"><h4>Male (${males.length}/${maleCap})</h4>${maleCards}</div>
-        <div class="crew-gender-divider is-block" role="separator" aria-hidden="true"></div>
-        <div class="crew-gender-block"><h4>Female (${females.length}/${femaleCap})</h4>${femaleCards}</div>
-      </div>`;
+      const maleCap = maleNeed != null ? Math.min(cap, Math.max(0, maleNeed)) : 0;
+      const femaleCap = femaleNeed != null
+        ? Math.min(Math.max(0, cap - maleCap), Math.max(0, femaleNeed))
+        : 0;
+      const usedIds = new Set();
+      const males = pickGenderMatches(pool, maleCap, 'Male', usedIds);
+      const females = pickGenderMatches(pool, femaleCap, 'Female', usedIds);
+      const blocks = [];
+      if (maleNeed != null && maleNeed > 0) {
+        const maleCards = males.map((w) => matchWorkerCardHtml(w, record, alreadyDeployed)).join('')
+          || '<p class="match-worker-empty">No male workers match this request yet.</p>';
+        blocks.push(`<div class="crew-gender-block"><h4>Male (${males.length}/${maleCap})</h4>${maleCards}</div>`);
+      }
+      if (femaleNeed != null && femaleNeed > 0) {
+        const femaleCards = females.map((w) => matchWorkerCardHtml(w, record, alreadyDeployed)).join('')
+          || '<p class="match-worker-empty">No female workers match this request yet.</p>';
+        if (blocks.length) {
+          blocks.push('<div class="crew-gender-divider is-block" role="separator" aria-hidden="true"></div>');
+        }
+        blocks.push(`<div class="crew-gender-block"><h4>Female (${females.length}/${femaleCap})</h4>${femaleCards}</div>`);
+      }
+      cards = `<div class="crew-gender-suggestions" data-suggested-count="${males.length + females.length}">${blocks.join('')}</div>`;
     } else {
       // Cap the suggested list to the client's requested headcount (e.g. 3 → show 3).
       const matches = pool.slice(0, Math.max(1, cap));
