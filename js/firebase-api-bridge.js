@@ -9,7 +9,7 @@
 import {
   registerAgency, registerClient, sendRegistrationVerification, confirmRegistrationEmail, applyRegistrationActionCode, login, adminLogin, logout,
   getSession, clearSession, uploadFile, resumeAuthSession
-} from "./firebase-auth-service.js?v=20261007d";
+} from "./firebase-auth-service.js?v=20261202reg";
 import {
   getAgency, updateAgency, getVerifiedAgencies, getAgenciesWithLocation,
   getClient, updateClient,

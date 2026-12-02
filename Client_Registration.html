@@ -401,7 +401,7 @@
 </div>
 
 <script src="js/firebase-shim.js"></script>
-<script type="module" src="js/firebase-api-bridge.js?v=20261120a"></script>
+<script type="module" src="js/firebase-api-bridge.js?v=20261202reg"></script>
 <script src="js/session-guard.js?v=20261002ab"></script>
 <script src="js/account-status.js?v=20261002aa"></script>
 <script>
@@ -659,7 +659,7 @@
                 }
             })
             .catch(error => {
-                showToast((error && error.message) ? error.message : 'An error occurred during registration', true);
+                showToast((error && error.message) ? error.message : 'Registration failed. Try again with the same email and password to finish.', true);
                 registerBtn.innerHTML = '<i class="fas fa-user-check"></i> Create Account';
                 registerBtn.disabled = !termsCheck.checked;
             });

@@ -551,7 +551,7 @@
     </div>
 
     <script src="js/firebase-shim.js"></script>
-    <script type="module" src="js/firebase-api-bridge.js?v=20261007b"></script>
+    <script type="module" src="js/firebase-api-bridge.js?v=20261202reg"></script>
     <script src="js/session-guard.js?v=20261002ab"></script>
     <script src="js/account-status.js?v=20261002aa"></script>
     <script src="js/farmez-labor-types.js"></script>
@@ -768,7 +768,7 @@
                 const officeAddress = (document.getElementById('exactLocation')?.value || document.getElementById('exactLocationLabel')?.textContent || '').trim();
                 const serviceArea = officeAddress && !/will appear after you pin/i.test(officeAddress) ? [officeAddress] : [];
 
-                const registerPromise = farmezAPI.registerAgency({
+                farmezAPI.registerAgency({
                     agencyName: document.getElementById('agencyName').value.trim(),
                     contactNumber: `+63${document.getElementById('contactNumber').value.trim().replace(/\D/g, '')}`,
                     email: document.getElementById('email').value.trim(),
@@ -779,12 +779,7 @@
                     clearanceDocument: null,
                     latitude: document.getElementById('latitude').value,
                     longitude: document.getElementById('longitude').value
-                });
-
-                Promise.race([
-                    registerPromise,
-                    new Promise((_, reject) => setTimeout(() => reject(new Error('Registration is taking too long. Please try again with a new email.')), 20000))
-                ])
+                })
                     .then(data => {
                         if (data.success) {
                             try {
@@ -810,7 +805,7 @@
                         }
                     })
                     .catch(error => {
-                        const msg = (error && error.message) ? error.message : 'An error occurred during registration. Please try again.';
+                        const msg = (error && error.message) ? error.message : 'Registration failed. Try again with the same email and password to finish.';
                         showToast(msg, true);
                         resetRegisterBtn();
                     });

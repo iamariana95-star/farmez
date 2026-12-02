@@ -21,7 +21,10 @@ import {
 
 /* ID files go to Cloud Storage. Local data URLs are only a fallback if upload fails. */
 const USE_CLOUD_STORAGE = true;
-const LOCAL_FALLBACK_MAX_BYTES = 600 * 1024;
+/** Keep embedded data URLs tiny so multi-doc profiles stay under Firestore's 1MB limit. */
+const EMBEDDED_DOC_MAX_CHARS = 100000;
+const PROFILE_WRITE_ATTEMPTS = 3;
+const PROFILE_WRITE_TIMEOUT_MS = 25000;
 
 /* ─── helpers ─── */
 
@@ -126,30 +129,95 @@ async function compressImageFile(file, maxEdge = 960, quality = 0.72) {
   }
 }
 
-async function storeDocumentLocally(file) {
-  if (!file) return null;
+function localDocMarker(file) {
   const meta = {
-    name: file.name || "document",
-    size: file.size || 0,
-    type: file.type || "application/octet-stream",
+    name: (file && file.name) || "document",
+    size: (file && file.size) || 0,
+    type: (file && file.type) || "application/octet-stream",
     stored: "local"
   };
+  return `localdoc://${encodeURIComponent(meta.name)}?size=${meta.size}&type=${encodeURIComponent(meta.type)}`;
+}
 
-  const compressed = await compressImageFile(file);
-  if (compressed && compressed.length <= LOCAL_FALLBACK_MAX_BYTES * 1.37) {
+async function storeDocumentLocally(file) {
+  if (!file) return null;
+
+  // Prefer a small compressed preview so registration can finish even if Storage is down.
+  // Oversized data URLs previously pushed client profiles over Firestore's 1MB doc limit.
+  const compressed = await compressImageFile(file, 640, 0.55);
+  if (compressed && compressed.length <= EMBEDDED_DOC_MAX_CHARS) {
     return compressed;
   }
 
-  if (file.size <= LOCAL_FALLBACK_MAX_BYTES && String(file.type || "").startsWith("image/")) {
+  if (file.size <= 48 * 1024 && String(file.type || "").startsWith("image/")) {
     try {
-      return await readFileAsDataUrl(file);
+      const raw = await readFileAsDataUrl(file);
+      if (raw && raw.length <= EMBEDDED_DOC_MAX_CHARS) return raw;
     } catch (e) {
       console.warn("Local file read failed:", e.message);
     }
   }
 
   // Lightweight marker — registration never blocks on cloud Storage
-  return `localdoc://${encodeURIComponent(meta.name)}?size=${meta.size}&type=${encodeURIComponent(meta.type)}`;
+  return localDocMarker(file);
+}
+
+function shrinkProfilePayload(data) {
+  const out = { ...data };
+  Object.keys(out).forEach((key) => {
+    const val = out[key];
+    if (typeof val === "string" && val.startsWith("data:") && val.length > EMBEDDED_DOC_MAX_CHARS) {
+      out[key] = `localdoc://oversized?chars=${val.length}`;
+    }
+  });
+  return out;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableProfileError(err) {
+  const code = String((err && err.code) || "");
+  const msg = String((err && err.message) || err || "").toLowerCase();
+  if (/resource-exhausted|unavailable|deadline-exceeded|aborted|internal|cancelled|timeout/i.test(code)) {
+    return true;
+  }
+  if (/resource.?exhausted|quota|unavailable|deadline|timeout|network|temporar|try again/i.test(msg)) {
+    return true;
+  }
+  return false;
+}
+
+async function writeProfileDoc(collectionName, uid, data) {
+  const payload = shrinkProfilePayload(data);
+  let lastErr;
+  for (let attempt = 1; attempt <= PROFILE_WRITE_ATTEMPTS; attempt += 1) {
+    try {
+      await withTimeout(
+        setDoc(doc(db, collectionName, uid), payload),
+        PROFILE_WRITE_TIMEOUT_MS,
+        "Saving account profile"
+      );
+      return payload;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`Profile write ${collectionName}/${uid} attempt ${attempt} failed:`, err && (err.code || err.message) || err);
+      if (attempt >= PROFILE_WRITE_ATTEMPTS || !isRetryableProfileError(err)) break;
+      await sleep(700 * attempt);
+    }
+  }
+  throw lastErr;
+}
+
+async function getExistingProfile(collectionName, uid) {
+  try {
+    const snap = await withTimeout(getDoc(doc(db, collectionName, uid)), 12000, "Loading account profile");
+    return snap.exists() ? snap.data() : null;
+  } catch (err) {
+    console.warn("Could not read existing profile:", err && (err.message || err));
+    return null;
+  }
 }
 
 /** Upload an ID or clearance. Path includes the signed-in user so Storage rules can check it. */
@@ -186,8 +254,9 @@ function normalizeEmail(email) {
 
 function friendlyAuthError(err) {
   const code = String((err && err.code) || "");
+  const raw = String((err && err.message) || err || "");
   if (code === "auth/email-already-in-use") {
-    return "This email is already registered. Log in, or use a different email.";
+    return "This email already has an account. Use the same password to finish registration, or log in.";
   }
   if (code === "auth/invalid-email") {
     return "Please enter a valid email address.";
@@ -202,12 +271,24 @@ function friendlyAuthError(err) {
     return "Email registration is not enabled for this Firebase project.";
   }
   if (code === "auth/wrong-password" || code === "auth/invalid-credential") {
-    return "This email is already registered. Use that account's password, or choose a different email.";
+    return "This email already has an Auth account from an earlier attempt. Use the same password you used before to finish registration.";
   }
   if (code === "auth/too-many-requests") {
     return "Too many email attempts. Wait a few minutes, then try again.";
   }
-  const msg = String((err && err.message) || err || "Registration failed");
+  if (code === "resource-exhausted" || /resource.?exhausted|quota/i.test(raw)) {
+    return "The database is temporarily over quota. Wait a minute, then press Register again with the same email and password to finish.";
+  }
+  if (code === "unavailable" || code === "deadline-exceeded" || /timed? ?out/i.test(raw)) {
+    return "Saving your profile timed out. Press Register again with the same email and password — your Auth account is already created.";
+  }
+  if (code === "permission-denied") {
+    return "Could not save your profile (permission denied). Stay signed in and try Register again.";
+  }
+  if (/Saving account profile timed out/i.test(raw)) {
+    return "Saving your profile timed out. Press Register again with the same email and password to finish.";
+  }
+  const msg = raw || "Registration failed";
   return msg.replace(/^Firebase:\s*Error\s*\(([^)]+)\)\.?$/i, "Registration failed ($1).");
 }
 
@@ -225,8 +306,18 @@ async function ensureAuthUser(emailNorm, password) {
     return cred.user;
   } catch (err) {
     if (err && err.code === "auth/email-already-in-use") {
-      const cred = await signInWithEmailAndPassword(auth, emailNorm, password);
-      return cred.user;
+      try {
+        const cred = await signInWithEmailAndPassword(auth, emailNorm, password);
+        return cred.user;
+      } catch (signInErr) {
+        const code = signInErr && signInErr.code;
+        if (code === "auth/wrong-password" || code === "auth/invalid-credential") {
+          throw new Error(
+            "This email already has an Auth account from an earlier registration attempt. Use that same password to finish, or reset the password from the login page."
+          );
+        }
+        throw signInErr;
+      }
     }
     throw err;
   }
@@ -353,6 +444,33 @@ async function applyRegistrationActionCode(actionCode, expectedEmail) {
   return { ok: true, email: (user && user.email) || "" };
 }
 
+function sessionFromAgencyProfile(uid, data, agencyName) {
+  const name = agencyName || data.agency_name || data.name || "";
+  saveSession("agency", {
+    id: uid,
+    ...data,
+    name,
+    agencyName: name,
+    agency_name: name,
+    is_verified: data.is_verified ? 1 : 0,
+    status: data.status || "pending"
+  });
+  return { success: true, uid, ...data, name, agencyName: name, agency_name: name };
+}
+
+function sessionFromClientProfile(uid, data, fullName) {
+  const name = fullName || data.full_name || data.name || "";
+  saveSession("client", {
+    id: uid,
+    ...data,
+    name,
+    fullName: name,
+    is_verified: data.is_verified ? 1 : 0,
+    status: data.status || "pending"
+  });
+  return { success: true, uid, ...data, name, fullName: name };
+}
+
 /* ─── Register Agency ─── */
 
 async function registerAgency({ agencyName, contactNumber, email, password, serviceAreas, jobTypes, idDocument, clearanceDocument, latitude, longitude }) {
@@ -362,6 +480,12 @@ async function registerAgency({ agencyName, contactNumber, email, password, serv
   const uid  = user.uid;
   if (agencyName) {
     try { await updateProfile(user, { displayName: String(agencyName) }); } catch (e) {}
+  }
+
+  // Resume interrupted registration: Auth user exists and profile was already written.
+  const existing = await getExistingProfile("agencies", uid);
+  if (existing && existing.email) {
+    return sessionFromAgencyProfile(uid, existing, agencyName || existing.agency_name);
   }
 
   // Resolve docs with timeout/fallback so Auth users are never left without a Firestore profile
@@ -389,17 +513,8 @@ async function registerAgency({ agencyName, contactNumber, email, password, serv
     created_at:          serverTimestamp()
   };
 
-  await setDoc(doc(db, "agencies", uid), data);
-  saveSession("agency", {
-    id: uid,
-    ...data,
-    name: agencyName,
-    agencyName,
-    agency_name: agencyName,
-    is_verified: 0,
-    status: "pending"
-  });
-  return { success: true, uid, ...data };
+  const saved = await writeProfileDoc("agencies", uid, data);
+  return sessionFromAgencyProfile(uid, saved, agencyName);
   } catch (err) {
     throw new Error(friendlyAuthError(err));
   }
@@ -414,6 +529,12 @@ async function registerClient({ fullName, contact, email, password, residentialA
   const uid  = user.uid;
   if (fullName) {
     try { await updateProfile(user, { displayName: String(fullName) }); } catch (e) {}
+  }
+
+  // Resume interrupted registration: Auth user exists and profile was already written.
+  const existing = await getExistingProfile("clients", uid);
+  if (existing && existing.email) {
+    return sessionFromClientProfile(uid, existing, fullName || existing.full_name);
   }
 
   const [idDocUrl, selfieUrl, titleUrl] = await Promise.all([
@@ -448,16 +569,8 @@ async function registerClient({ fullName, contact, email, password, residentialA
     created_at:            serverTimestamp()
   };
 
-  await setDoc(doc(db, "clients", uid), data);
-  saveSession("client", {
-    id: uid,
-    ...data,
-    name: fullName,
-    fullName,
-    is_verified: 0,
-    status: "pending"
-  });
-  return { success: true, uid, ...data };
+  const saved = await writeProfileDoc("clients", uid, data);
+  return sessionFromClientProfile(uid, saved, fullName);
 } catch (err) {
   throw new Error(friendlyAuthError(err));
 }
@@ -524,7 +637,7 @@ async function login(email, password, preferredRole) {
   }
 
   throw new Error(
-    "Account profile is incomplete (registration was interrupted). Please register again with a new email, or contact support."
+    "Account profile is incomplete (registration was interrupted). Return to Client or Agency registration with this same email and password to finish setup — you do not need a new email."
   );
 }
 
