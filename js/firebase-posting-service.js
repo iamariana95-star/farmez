@@ -224,6 +224,12 @@ async function saveJobFlow(id, data) {
   return flowId;
 }
 
+async function getJobFlow(id) {
+  const flowId = String(id || "");
+  if (!flowId) return null;
+  return getDocument("job_flows", flowId);
+}
+
 async function listJobFlows(scope = {}) {
   const lookups = flowLookups(scope);
   if (!lookups.length) return [];
@@ -282,6 +288,6 @@ export {
   createAgencyListing, getAgencyListing, updateAgencyListing,
   getListingsByAgency, getActiveListings,
   createJobMatch, getMatchesForRequest, getMatchesForAgency, getAllJobMatches,
-  saveJobFlow, patchWorkerAvailability, listJobFlows, subscribeJobFlows,
+  saveJobFlow, getJobFlow, patchWorkerAvailability, listJobFlows, subscribeJobFlows,
   saveAgencyRating, listAgencyRatings
 };

@@ -348,6 +348,50 @@
     return null;
   }
 
+  /** Prefer the labor_request.client_id (Firebase uid) so the client can hydrate this flow. */
+  async function ensureFlowClientId(flow) {
+    if (!flow) return flow;
+    const Flow = flowApi();
+    const api = window.farmezAPI;
+    const current = String(flow.clientId || '').trim();
+    const looksUid = current.length >= 20 && !/^\d+$/.test(current);
+    if (looksUid) return flow;
+    if (!flow.jobId || !api?.getLaborRequest) return flow;
+    try {
+      const request = await api.getLaborRequest(flow.jobId);
+      const fromJob = String(request?.client_id || request?.clientId || '').trim();
+      if (fromJob && fromJob !== current) {
+        // Firestore rules forbid changing clientId on update. Only fill orphans so a later
+        // create/merge path can carry the correct uid; otherwise keep the existing value.
+        if (!current) {
+          flow.clientId = fromJob;
+          if (Flow?.upsertFlow) Flow.upsertFlow(flow);
+        }
+      }
+    } catch (e) {
+      console.warn('Could not resolve client id for this job request.', e);
+    }
+    return flow;
+  }
+
+  /** Push any already-deployed crews onto labor_requests so clients see counts after reload. */
+  function healDeployedLaborRequests() {
+    const Flow = flowApi();
+    if (!Flow?.getFlowsForAgency || !Flow.mirrorLaborRequestFromFlow) return;
+    const flows = Flow.getFlowsForAgency(getAgencyDisplayName(), getAgencyId()) || [];
+    flows.forEach((flow) => {
+      const crew = typeof Flow.crewSize === 'function' ? Flow.crewSize(flow) : 0;
+      if (!crew || !flow?.jobId) return;
+      if (![
+        Flow.FLOW.WORKERS_DEPLOYED,
+        Flow.FLOW.JOB_IN_PROGRESS,
+        Flow.FLOW.EXTENSION_PENDING,
+        Flow.FLOW.JOB_COMPLETED,
+      ].includes(flow.flowStatus)) return;
+      Flow.mirrorLaborRequestFromFlow(flow);
+    });
+  }
+
   function getAgencySession() {
     try {
       return JSON.parse(localStorage.getItem('farmez_agency') || localStorage.getItem('farmez_current_agency') || '{}');
@@ -3483,47 +3527,57 @@
       workerIds: nextTracks.filter((row) => String(row.siteId) === String(site.id)).map((row) => row.workerId),
     }));
     const keepProgress = priorStatus === Flow.FLOW.JOB_IN_PROGRESS;
-    Flow.deployWorkers(flow, {
-      workersAssigned: nextIds.length,
-      workerIds: nextIds,
-      workerTracks: nextTracks,
-      siteAssignments,
-      startDate: flow.startDate,
-      endDate: resolvedEnd,
-      agencyContactPerson: document.getElementById('deployContactPerson')?.value?.trim() || state.profile.repName,
-      agencyContactPhone: document.getElementById('deployContactPhone')?.value?.trim() || state.profile.phone,
-      agencyOfficeAddress: state.profile.officeAddress || '',
-      agencyPayoutNotes: state.profile.payoutNotes || '',
+    // Keep the Firebase client uid on the flow so the client portal can read this deploy.
+    ensureFlowClientId(flow).then((readyFlow) => {
+      const target = readyFlow || flow;
+      Flow.deployWorkers(target, {
+        workersAssigned: nextIds.length,
+        workerIds: nextIds,
+        workerTracks: nextTracks,
+        siteAssignments,
+        startDate: target.startDate,
+        endDate: resolvedEnd,
+        agencyContactPerson: document.getElementById('deployContactPerson')?.value?.trim() || state.profile.repName,
+        agencyContactPhone: document.getElementById('deployContactPhone')?.value?.trim() || state.profile.phone,
+        agencyOfficeAddress: state.profile.officeAddress || '',
+        agencyPayoutNotes: state.profile.payoutNotes || '',
+      });
+      if (keepProgress && target.contract) {
+        Flow.updateJobStatus(target, 'job_in_progress');
+      } else if (adding && priorStatus === Flow.FLOW.EXTENSION_PENDING) {
+        Flow.setFlowStatus(target, Flow.FLOW.EXTENSION_PENDING);
+      }
+      state.workerPickMode = null;
+
+      let asg = state.assignments.find((a) => a.requestId === target.id || a.requestId === target.jobId);
+      if (!asg) {
+        asg = { id: 'ASG-' + Date.now(), requestId: target.id, clientName: target.clientName, jobTitle: target.jobTitle, assignedCount: nextIds.length, workerIds: nextIds, location: target.location, startDate: target.startDate, endDate: resolvedEnd, status: keepProgress ? 'In Progress' : 'Deployed' };
+        state.assignments.unshift(asg);
+      } else {
+        asg.workerIds = [...new Set([...(asg.workerIds || []).map(String), ...nextIds.map(String)])];
+        asg.assignedCount = asg.workerIds.length;
+        if (!keepProgress && asg.status !== 'In Progress') asg.status = 'Deployed';
+      }
+
+      persistAll();
+      closeDeployModal();
+      syncRequestsFromFlow();
+      renderAll();
+      const stillOpen = state.activeDetailFlowId || target.id;
+      if (stillOpen) openRequestDetailModal(stillOpen);
+      successPopup(adding ? 'Worker added' : 'Deployed', adding ? `${ids.length} more worker(s) added to this job.` : `${ids.length} worker(s) deployed. This request now says Workers deployed.`);
+      const N = notifyApi();
+      const clientId = resolveClientRecipientId(target);
+      if (N) {
+        N.notifyJob('client', clientId, 'Workers deployed', `${getAgencyDisplayName()} deployed ${ids.length} worker(s) for "${target.jobTitle}", grouped by farm.`, target.jobId);
+      }
+      if (typeof Flow.whenPersisted === 'function') {
+        Flow.whenPersisted().then((ok) => {
+          if (!ok) console.warn('Worker deploy may not have synced to the client yet. Check your connection.');
+          if (typeof Flow.mirrorLaborRequestFromFlow === 'function') Flow.mirrorLaborRequestFromFlow(target);
+        }).catch(() => {});
+      }
     });
-    if (keepProgress && flow.contract) {
-      Flow.updateJobStatus(flow, 'job_in_progress');
-    } else if (adding && priorStatus === Flow.FLOW.EXTENSION_PENDING) {
-      Flow.setFlowStatus(flow, Flow.FLOW.EXTENSION_PENDING);
-    }
-    state.workerPickMode = null;
-
-    let asg = state.assignments.find((a) => a.requestId === flow.id || a.requestId === flow.jobId);
-    if (!asg) {
-      asg = { id: 'ASG-' + Date.now(), requestId: flow.id, clientName: flow.clientName, jobTitle: flow.jobTitle, assignedCount: nextIds.length, workerIds: nextIds, location: flow.location, startDate: flow.startDate, endDate: resolvedEnd, status: keepProgress ? 'In Progress' : 'Deployed' };
-      state.assignments.unshift(asg);
-    } else {
-      asg.workerIds = [...new Set([...(asg.workerIds || []).map(String), ...nextIds.map(String)])];
-      asg.assignedCount = asg.workerIds.length;
-      if (!keepProgress && asg.status !== 'In Progress') asg.status = 'Deployed';
-    }
-
-    persistAll();
-    closeDeployModal();
-    syncRequestsFromFlow();
-    renderAll();
-    const stillOpen = state.activeDetailFlowId || flow.id;
-    if (stillOpen) openRequestDetailModal(stillOpen);
-    successPopup(adding ? 'Worker added' : 'Deployed', adding ? `${ids.length} more worker(s) added to this job.` : `${ids.length} worker(s) deployed. This request now says Workers deployed.`);
-    const N = notifyApi();
-    const clientId = resolveClientRecipientId(flow);
-    if (N) {
-      N.notifyJob('client', clientId, 'Workers deployed', `${getAgencyDisplayName()} deployed ${ids.length} worker(s) for "${flow.jobTitle}", grouped by farm.`, flow.jobId);
-    }
   }
 
   function readContractFile(file) {
@@ -6303,6 +6357,7 @@
       const agencyId = getAgencyId();
       if (Flow?.hydrate && agencyId) await Flow.hydrate({ agencyId, agencyName: getAgencyDisplayName() });
       initStorage();
+      try { healDeployedLaborRequests(); } catch (e) { console.warn('Deploy heal skipped', e); }
       window.addEventListener('farmez:job-flows', () => {
         releaseWorkersNotYetDeployed();
         if (typeof syncRequestsFromFlow === 'function') syncRequestsFromFlow();

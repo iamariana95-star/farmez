@@ -130,6 +130,8 @@
   let flowUnsub = null;
   /** Last hydrate party scope — used to keep global farmez_job_flow from leaking across accounts. */
   let hydrateScope = { clientId: '', clientName: '', agencyId: '', agencyName: '' };
+  /** Labor request ids owned by the hydrated client (Auth uid). Used when job_flows.clientId drifted. */
+  let ownedJobIds = new Set();
 
   function postingKey(flow) {
     return [
@@ -139,6 +141,14 @@
       flow?.startDate || flow?.dateNeeded || '',
       flow?.endDate || '',
     ].join('::');
+  }
+
+  function crewSize(flow) {
+    const dep = flow && flow.deployment;
+    if (!dep) return 0;
+    const ids = Array.isArray(dep.workerIds) ? dep.workerIds.filter((id) => id != null && id !== '').length : 0;
+    const tracks = Array.isArray(dep.workerTracks) ? dep.workerTracks.filter((row) => row && (row.workerId || row.name)).length : 0;
+    return Math.max(Number(dep.workersAssigned) || 0, ids, tracks);
   }
 
   function collapseDuplicateFlows(flows) {
@@ -151,13 +161,17 @@
         map.set(key, flow);
         return;
       }
-      const newer = String(flow.updatedAt || flow.createdAt || '') >= String(prev.updatedAt || prev.createdAt || '') ? flow : prev;
-      const older = newer === flow ? prev : flow;
-      newer.messages = mergeMessageLists(newer.messages, older.messages);
-      newer.deletedMessageIds = [...new Set([...(newer.deletedMessageIds || []), ...(older.deletedMessageIds || [])].map(String))];
-      const removed = new Set(newer.deletedMessageIds);
-      newer.messages = (newer.messages || []).filter((message) => !removed.has(messageKey(message)));
-      map.set(key, newer);
+      // Prefer the row that still has the crew when timestamps are close — never drop a
+      // deployed crew just because a duplicate title/date row is slightly newer.
+      const merged = mergeFlowRecords(prev, flow);
+      const prefer = crewSize(flow) > crewSize(prev) ? flow : (crewSize(prev) > crewSize(flow) ? prev : null);
+      const newer = prefer || (String(flow.updatedAt || flow.createdAt || '') >= String(prev.updatedAt || prev.createdAt || '') ? flow : prev);
+      const keep = { ...merged, ...newer, deployment: merged.deployment || newer.deployment || null };
+      keep.messages = mergeMessageLists(flow.messages, prev.messages);
+      keep.deletedMessageIds = [...new Set([...(flow.deletedMessageIds || []), ...(prev.deletedMessageIds || [])].map(String))];
+      const removed = new Set(keep.deletedMessageIds);
+      keep.messages = (keep.messages || []).filter((message) => !removed.has(messageKey(message)));
+      map.set(key, keep);
     });
     return [...map.values()];
   }
@@ -570,12 +584,34 @@
     const agencyId = scope && scope.agencyId ? String(scope.agencyId) : '';
     const agencyName = scope && scope.agencyName ? String(scope.agencyName).trim().toLowerCase() : '';
     hydrateScope = { clientId, clientName, agencyId, agencyName };
+    ownedJobIds = new Set();
     let remote = [];
     if (api) {
       try {
         remote = await api.listJobFlows(scope && scope.admin ? { admin: true } : { clientId, clientName: scope && scope.clientName, agencyId, agencyName: scope && scope.agencyName }) || [];
       } catch (e) {
         console.warn('Could not load shared jobs. Check your connection and try again.', e);
+      }
+    }
+
+    // Client fallback: load flows by labor_request ownership when clientId on the flow drifted.
+    if (api && clientId && typeof api.getLaborRequestsByClient === 'function') {
+      try {
+        const requests = await api.getLaborRequestsByClient(clientId) || [];
+        for (const req of requests) {
+          if (!req || !req.id) continue;
+          ownedJobIds.add(String(req.id));
+          const agencyKey = String(req.selected_agency_id || req.agencyId || req.chosenAgencyId || '').trim();
+          if (!agencyKey || typeof api.getJobFlow !== 'function') continue;
+          const flowKey = `flow_${req.id}_${agencyKey}`;
+          if (remote.some((row) => row && sameId(row.id, flowKey))) continue;
+          try {
+            const row = await api.getJobFlow(flowKey);
+            if (row && row.id) remote.push(row);
+          } catch (e) { /* missing or denied */ }
+        }
+      } catch (e) {
+        console.warn('Could not load job-owned flows for this client.', e);
       }
     }
 
@@ -591,7 +627,7 @@
     remote.forEach((flow) => { if (flow && flow.id) byId.set(flow.id, flow); });
     const uploads = [];
     (Array.isArray(local) ? local : []).forEach((flow) => {
-      if (!flow || !flow.id || byId.has(flow.id)) return;
+      if (!flow || !flow.id) return;
       const flowClientName = String(flow.clientName || '').trim().toLowerCase();
       const flowAgencyName = String(flow.agencyName || '').trim().toLowerCase();
       const orphanClient = flow.clientId == null || flow.clientId === '';
@@ -599,11 +635,22 @@
       // Prefer uid match. Name match only for orphan flows (missing party id) — never claim another account's seed data.
       const mine = (clientId && sameId(flow.clientId, clientId))
         || (agencyId && sameId(flow.agencyId, agencyId))
+        || (clientId && flow.jobId && ownedJobIds.has(String(flow.jobId)))
         || (clientId && orphanClient && clientName && flowClientName && flowClientName === clientName)
         || (agencyId && orphanAgency && agencyName && flowAgencyName && flowAgencyName === agencyName)
         || (!clientId && !agencyId && clientName && flowClientName && flowClientName === clientName)
         || (!clientId && !agencyId && agencyName && flowAgencyName && flowAgencyName === agencyName);
       if (!mine) return;
+      const remoteRow = byId.get(flow.id);
+      if (remoteRow) {
+        // Merge so a failed Firestore write does not wipe a local agency deploy on refresh.
+        const merged = mergeFlowRecords(remoteRow, flow);
+        byId.set(flow.id, merged);
+        if (crewSize(flow) > crewSize(remoteRow) || String(flow.updatedAt || '') > String(remoteRow.updatedAt || '')) {
+          uploads.push(merged);
+        }
+        return;
+      }
       byId.set(flow.id, flow);
       uploads.push(flow);
     });
@@ -929,10 +976,13 @@
       return job;
     }
 
+    const chosen = String(job.chosenAgencyId || job.agencyId || '');
+    const flowAgency = String(flow.agencyId || '');
+    const sameAgency = !chosen || !flowAgency || chosen === flowAgency;
     if (
-      job.chosenAgencyId
-      && String(job.chosenAgencyId) !== String(flow.agencyId || '')
+      !sameAgency
       && flow.flowStatus !== FLOW.REJECTED
+      && crewSize(flow) === 0
     ) {
       return job;
     }
@@ -973,7 +1023,11 @@
 
     const dep = flow.deployment || {};
     job.offer = flow.offer || null;
-    const assigned = Math.max(Number(dep.workersAssigned) || 0, (dep.workerIds || []).length);
+    const assigned = Math.max(
+      Number(dep.workersAssigned) || 0,
+      (Array.isArray(dep.workerIds) ? dep.workerIds.filter((id) => id != null && id !== '').length : 0),
+      (Array.isArray(dep.workerTracks) ? dep.workerTracks.filter((row) => row && (row.workerId || row.name)).length : 0)
+    );
     job.workersAssigned = assigned;
     if (dep.status === 'scheduled' || dep.status === 'deployed' || dep.status === 'in_progress' || flow.flowStatus === FLOW.WORKERS_DEPLOYED || flow.flowStatus === FLOW.JOB_IN_PROGRESS) {
       job.deploymentStatus = assigned
@@ -990,7 +1044,8 @@
     }
 
     job.deploymentDetails = {
-      workersAssigned: dep.workersAssigned || 0,
+      workersAssigned: assigned,
+      workerIds: Array.isArray(dep.workerIds) ? dep.workerIds : [],
       deploymentStatus: dep.status || 'not_assigned',
       expectedStartDate: dep.startDate || job.startDate,
       expectedEndDate: dep.endDate || job.endDate || '',
@@ -1005,6 +1060,40 @@
     };
 
     return job;
+  }
+
+  function laborRequestMirrorPayload(flow) {
+    if (!flow || !flow.jobId) return null;
+    const assigned = crewSize(flow);
+    const statusLabel = getClientLabel(flow.flowStatus);
+    const payload = {
+      status: statusLabel,
+      workers_assigned: assigned,
+      workersAssigned: assigned,
+      deployment_status: assigned
+        ? `${assigned} worker(s) deployed`
+        : (flow.deployment?.status === 'not_assigned' ? 'Not Yet Assigned' : (flow.deployment?.status || 'Not Yet Assigned')),
+      deploymentStatus: assigned
+        ? `${assigned} worker(s) deployed`
+        : (flow.deployment?.status === 'not_assigned' ? 'Not Yet Assigned' : (flow.deployment?.status || 'Not Yet Assigned')),
+    };
+    if (flow.agencyId) {
+      payload.selected_agency_id = String(flow.agencyId);
+      payload.agencyId = String(flow.agencyId);
+    }
+    if (flow.agencyName) payload.agencyName = flow.agencyName;
+    if (flow.agencyName) payload.agency_name = flow.agencyName;
+    return payload;
+  }
+
+  function mirrorLaborRequestFromFlow(flow) {
+    const payload = laborRequestMirrorPayload(flow);
+    const api = global.farmezAPI;
+    if (!payload || !api || typeof api.updateLaborRequest !== 'function') return Promise.resolve(false);
+    return api.updateLaborRequest(flow.jobId, payload).then(() => true).catch((err) => {
+      console.warn('Could not mirror deployment onto the labor request.', err);
+      return false;
+    });
   }
 
   function flowToAgencyRequest(flow) {
@@ -1050,18 +1139,26 @@
     };
   }
 
+  function isFirebaseUid(value) {
+    const id = String(value == null ? '' : value).trim();
+    // Auth UIDs are long opaque strings. Never treat short/numeric mock ids as canonical.
+    return id.length >= 20 && !/^\d+$/.test(id);
+  }
+
   function unifyClientIdsByName(flows) {
     const canonical = new Map();
     flows.forEach((flow) => {
       const name = String(flow.clientName || '').trim().toLowerCase();
       const id = String(flow.clientId || '');
-      if (name && /^\d+$/.test(id) && !canonical.has(name)) canonical.set(name, id);
+      if (!name || !isFirebaseUid(id)) return;
+      if (!canonical.has(name)) canonical.set(name, id);
     });
     flows.forEach((flow) => {
       const name = String(flow.clientName || '').trim().toLowerCase();
       const id = canonical.get(name);
       const current = String(flow.clientId || '');
-      if (!id || sameId(current, id) || /^\d+$/.test(current)) return;
+      // Only fill orphan/empty clientIds — never rewrite a Firebase uid down to a mock id.
+      if (!id || current) return;
       flow.clientId = id;
     });
     return flows;
@@ -1093,6 +1190,8 @@
     return flows.filter((f) => {
       if (!f) return false;
       if (clientId && f.clientId != null && f.clientId !== '' && sameId(f.clientId, clientId)) return true;
+      // Client owns the labor_request for this job — include even if job_flows.clientId drifted.
+      if (clientId && f.jobId && ownedJobIds.has(String(f.jobId))) return true;
       // Name match only when the flow has no clientId (orphan) — never inherit another client's seed jobs.
       if (clientId && (f.clientId == null || f.clientId === '') && name && String(f.clientName || '').trim().toLowerCase() === name) return true;
       if (!clientId && name && String(f.clientName || '').trim().toLowerCase() === name) return true;
@@ -1525,8 +1624,13 @@
         siteId: null,
         updatedAt: new Date().toISOString(),
       }));
+    const assignedCount = Math.max(
+      Number(payload.workersAssigned) || 0,
+      workerIds.length,
+      workerTracks.length
+    );
     record.deployment = {
-      workersAssigned: payload.workersAssigned || 0,
+      workersAssigned: assignedCount,
       workerIds,
       siteAssignments,
       startDate: payload.startDate || record.startDate,
@@ -1542,6 +1646,8 @@
     if (!staying) setFlowStatus(record, FLOW.WORKERS_DEPLOYED);
     else upsertFlow(record);
     addMessage(record, 'system', `${record.deployment.workersAssigned} worker(s) assigned to this job.`);
+    // Mirror onto labor_requests so the client job board shows the crew even before flow hydrate.
+    mirrorLaborRequestFromFlow(record);
     return record;
   }
 
@@ -1575,7 +1681,9 @@
       if (record.deployment) record.deployment.status = 'scheduled';
       setFlowStatus(record, FLOW.WORKERS_DEPLOYED);
     }
-    return upsertFlow(record);
+    const saved = upsertFlow(record);
+    mirrorLaborRequestFromFlow(saved);
+    return saved;
   }
 
   const SERVICE_FEE_RATE = 0.10;
@@ -2108,6 +2216,9 @@
     clearMessages,
     messageKey,
     syncClientJob,
+    mirrorLaborRequestFromFlow,
+    laborRequestMirrorPayload,
+    crewSize,
     flowToAgencyRequest,
     getFlowsForAgency,
     getFlowsForClient,

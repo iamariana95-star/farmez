@@ -7565,7 +7565,23 @@
           console.warn('Agency load skipped:', err);
         }
         const Flow = flowApi();
-        const client = getClientInfo();
+        let client = getClientInfo();
+        // Prefer Firebase Auth uid so job_flows scoped by clientId are visible after deploy.
+        try {
+          const uid = window.farmezAPI?.waitForAuth
+            ? await withTimeout(window.farmezAPI.waitForAuth(), 8000, 'Auth wait').catch(() => null)
+            : null;
+          if (uid) {
+            if (String(client.id || '') !== String(uid)) {
+              try {
+                const stored = JSON.parse(localStorage.getItem('farmez_user') || '{}');
+                stored.id = uid;
+                localStorage.setItem('farmez_user', JSON.stringify(stored));
+              } catch (e) { /* keep hydrate going with the signed-in uid */ }
+              client = { ...client, id: uid };
+            }
+          }
+        } catch (e) { /* hydrate with session id */ }
         if (Flow?.hydrate && (client.id || client.name)) {
           try {
             await withTimeout(Flow.hydrate({ clientId: client.id, clientName: client.name }), 10000, 'Flow hydrate');
@@ -7579,6 +7595,7 @@
           console.warn('Jobs load skipped:', err);
         }
         initStorage();
+        try { syncJobsFromFlow(); } catch (e) { /* renderAll will retry */ }
         window.addEventListener('farmez:job-flows', () => {
           syncJobsFromFlow();
           renderAll();

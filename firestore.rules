@@ -184,10 +184,17 @@ service cloud.firestore {
     }
 
     // Contract files stored on a job flow are readable only by that client or the assigned agency.
+    // Also allow the labor_request owner to read when job_flows.clientId drifted from the Auth uid
+    // (legacy name-scoped rows), so deployed crews still surface on the client portal.
     match /job_flows/{flowId} {
       allow read: if isAdmin()
         || (isSignedIn() && resource.data.clientId == request.auth.uid)
-        || (isSignedIn() && resource.data.agencyId == request.auth.uid);
+        || (isSignedIn() && resource.data.agencyId == request.auth.uid)
+        || (isSignedIn()
+            && resource.data.keys().hasAny(['jobId'])
+            && resource.data.jobId is string
+            && exists(/databases/$(database)/documents/labor_requests/$(resource.data.jobId))
+            && get(/databases/$(database)/documents/labor_requests/$(resource.data.jobId)).data.client_id == request.auth.uid);
       allow create: if isSignedIn()
         && request.resource.data.clientId == request.auth.uid
         && request.resource.data.agencyId is string
