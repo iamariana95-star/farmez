@@ -35,27 +35,125 @@ function stampSavedRole(role) {
   window.FarmEZSession.stamp(kind);
 }
 
+/** Browser QuotaExceededError when localStorage cannot store the session key. */
+function isBrowserStorageQuotaError(err) {
+  if (!err) return false;
+  const name = String(err.name || "");
+  const code = err.code;
+  const msg = String(err.message || err || "");
+  return name === "QuotaExceededError"
+    || code === 22
+    || code === 1014
+    || /quotaexceeded|exceeded the quota|storage quota|the quota/i.test(msg);
+}
+
+/** Drop cached portal blobs so a slim login session can fit. */
+function clearBulkyLocalCaches() {
+  const exact = ["farmez_job_flow", "farmez_agency_ratings"];
+  exact.forEach((key) => {
+    try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
+  });
+  const drop = [];
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const key = localStorage.key(i);
+    if (!key) continue;
+    if (/^farmez_agency_.+_(workers|requests|assignments|messages|contracts|profile)$/.test(key)
+      || /^farmez_client_.+_/.test(key)
+      || /proof|fileData|contract_pdf/i.test(key)) {
+      drop.push(key);
+    }
+  }
+  drop.forEach((key) => {
+    try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
+  });
+}
+
+function writeLocalStorage(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (err) {
+    if (!isBrowserStorageQuotaError(err)) throw err;
+    clearBulkyLocalCaches();
+    try {
+      localStorage.setItem(key, value);
+    } catch (err2) {
+      if (isBrowserStorageQuotaError(err2)) {
+        throw new Error(
+          "Browser storage is full, so FarmEZ could not finish login. Clear site data for this site (or free disk space), then try Sign In again."
+        );
+      }
+      throw err2;
+    }
+  }
+}
+
+function isBulkySessionValue(value) {
+  if (typeof value === "string") {
+    return value.length > 2048
+      || /^data:/i.test(value)
+      || /^localdoc:\/\//i.test(value)
+      || /^pending:\/\//i.test(value);
+  }
+  if (Array.isArray(value)) {
+    if (!value.length) return false;
+    // Object arrays are crew/worker-like; keep short string lists (areas, skills).
+    if (value[0] && typeof value[0] === "object") {
+      try { return value.length > 5 || JSON.stringify(value).length > 4000; } catch (e) { return true; }
+    }
+    try { return value.length > 80 || JSON.stringify(value).length > 8000; } catch (e) { return true; }
+  }
+  if (value && typeof value === "object") {
+    try { return JSON.stringify(value).length > 8000; } catch (e) { return true; }
+  }
+  return false;
+}
+
+/**
+ * Login used to JSON.stringify the full Firestore profile (crew of up to 80 workers,
+ * embedded document data URLs, etc.) into farmez_agency / farmez_user. That blows past
+ * localStorage quota and surfaces as "…farmez_agency… exceeded the quota", blocking every login.
+ */
+function slimSessionRecord(userData) {
+  const safe = { ...(userData || {}) };
+  [
+    "password_hash",
+    "password_marker",
+    "password_updated_at",
+    "created_at",
+    "updated_at",
+    "crew",
+    "workers",
+    "assignments",
+    "messages",
+    "contracts",
+    "requests"
+  ].forEach((key) => { delete safe[key]; });
+
+  Object.keys(safe).forEach((key) => {
+    if (isBulkySessionValue(safe[key])) delete safe[key];
+  });
+  return safe;
+}
+
 function saveSession(role, userData) {
-  const safe = { ...userData };
-  delete safe.password_hash;
-  delete safe.password_marker;
-  delete safe.created_at;
-  localStorage.setItem("farmez_role", role);
+  const safe = slimSessionRecord(userData);
+  writeLocalStorage("farmez_role", role);
   if (role === "agency") {
     // Drop leftover client seed sessions so agency seed-gates cannot fail open.
     localStorage.removeItem("farmez_user");
     localStorage.removeItem("farmez_logged_in");
     localStorage.removeItem("farmez_user_role");
     localStorage.removeItem("farmez_client_session_expires");
-    localStorage.setItem("farmez_agency_logged_in", "true");
-    localStorage.setItem("farmez_agency", JSON.stringify(safe));
-    localStorage.setItem("farmez_current_agency", JSON.stringify(safe));
+    writeLocalStorage("farmez_agency_logged_in", "true");
+    const payload = JSON.stringify(safe);
+    writeLocalStorage("farmez_agency", payload);
+    writeLocalStorage("farmez_current_agency", payload);
     stampSavedRole(role);
     return;
   }
   if (role === "admin" || role === "super_admin") {
-    localStorage.setItem("farmez_admin_logged_in", "true");
-    localStorage.setItem("farmez_admin_session", JSON.stringify({
+    writeLocalStorage("farmez_admin_logged_in", "true");
+    writeLocalStorage("farmez_admin_session", JSON.stringify({
       id: safe.id,
       name: safe.name || safe.full_name || safe.email || "Admin",
       email: safe.email || "",
@@ -69,9 +167,9 @@ function saveSession(role, userData) {
   localStorage.removeItem("farmez_agency_logged_in");
   localStorage.removeItem("farmez_current_agency");
   localStorage.removeItem("farmez_agency_session_expires");
-  localStorage.setItem("farmez_logged_in", "true");
-  localStorage.setItem("farmez_user_role", role || "client");
-  localStorage.setItem("farmez_user", JSON.stringify(safe));
+  writeLocalStorage("farmez_logged_in", "true");
+  writeLocalStorage("farmez_user_role", role || "client");
+  writeLocalStorage("farmez_user", JSON.stringify(safe));
   stampSavedRole(role || "client");
 }
 
@@ -734,6 +832,18 @@ async function stripStoredPasswords(col, id, data) {
   }
 }
 
+function friendlyLoginError(err) {
+  if (isBrowserStorageQuotaError(err)) {
+    return "Browser storage is full, so FarmEZ could not finish login. Clear site data for this site (or free disk space), then try Sign In again.";
+  }
+  const code = String((err && err.code) || "");
+  const raw = String((err && err.message) || err || "");
+  if (code === "resource-exhausted" || /resource.?exhausted|quota.?exceeded|over quota/i.test(`${code} ${raw}`)) {
+    return "The database is temporarily over quota. Wait a minute, then try Sign In again.";
+  }
+  return raw || "Login failed. Please try again.";
+}
+
 async function login(email, password, preferredRole) {
   const emailNorm = normalizeEmail(email);
   const roleMap = {
@@ -765,18 +875,30 @@ async function login(email, password, preferredRole) {
     if (code === "auth/network-request-failed") {
       throw new Error("Network error. Check your connection and try again.");
     }
-    throw authErr;
+    throw new Error(friendlyLoginError(authErr));
   }
   const uid = cred.user.uid;
 
-  for (const col of rolesToCheck) {
-    const snap = await getDoc(doc(db, col, uid));
-    if (!snap.exists()) continue;
-    const data = snap.data();
-    const role = data.role || col.replace(/s$/, "");
-    await stripStoredPasswords(col, uid, data);
-    saveSession(role, { id: uid, ...data });
-    return { success: true, role, user: { id: uid, ...data } };
+  try {
+    for (const col of rolesToCheck) {
+      const snap = await getDoc(doc(db, col, uid));
+      if (!snap.exists()) continue;
+      const data = snap.data();
+      const role = data.role || col.replace(/s$/, "");
+      await stripStoredPasswords(col, uid, data);
+      const user = { id: uid, ...data };
+      // Prefer slim portal helpers when present; otherwise saveSession strips heavy fields.
+      if (role === "agency" && typeof window.persistAgencySession === "function") {
+        window.persistAgencySession(user, user.email || emailNorm);
+      } else if (role === "client" && typeof window.persistClientSession === "function") {
+        window.persistClientSession(user, user.email || emailNorm);
+      } else {
+        saveSession(role, user);
+      }
+      return { success: true, role, user };
+    }
+  } catch (profileErr) {
+    throw new Error(friendlyLoginError(profileErr));
   }
 
   throw new Error(

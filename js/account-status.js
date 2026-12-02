@@ -169,10 +169,23 @@ function persistAgencySession(user, email) {
   localStorage.removeItem('farmez_logged_in');
   localStorage.removeItem('farmez_user_role');
   localStorage.removeItem('farmez_client_session_expires');
-  localStorage.setItem('farmez_role', 'agency');
-  localStorage.setItem('farmez_agency_logged_in', 'true');
-  localStorage.setItem('farmez_agency', JSON.stringify(record));
-  localStorage.setItem('farmez_current_agency', JSON.stringify(record));
+  const payload = JSON.stringify(record);
+  const write = (key, value) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch (err) {
+      const msg = String((err && err.message) || err || '');
+      if (!/quota/i.test(msg) && err && err.name !== 'QuotaExceededError') throw err;
+      // Drop bulky portal caches, then retry the slim session write.
+      try { localStorage.removeItem('farmez_job_flow'); } catch (e) { /* ignore */ }
+      try { localStorage.removeItem('farmez_agency_ratings'); } catch (e) { /* ignore */ }
+      localStorage.setItem(key, value);
+    }
+  };
+  write('farmez_role', 'agency');
+  write('farmez_agency_logged_in', 'true');
+  write('farmez_agency', payload);
+  write('farmez_current_agency', payload);
   if (window.FarmEZSession) FarmEZSession.stamp('agency');
   return record;
 }
@@ -184,6 +197,11 @@ function persistClientSession(user, email) {
   const residential = user.residential_address || user.residentialAddress || '';
   // farm_location is for farm/job sites only — never copy residential address into it
   const farm = user.farm_location || user.farmLocation || '';
+  // Never persist embedded document blobs in the session — they blow past localStorage quota.
+  let titleDoc = user.title_document || user.titleDocument || '';
+  if (typeof titleDoc === 'string' && (titleDoc.length > 2048 || /^data:/i.test(titleDoc) || /^localdoc:\/\//i.test(titleDoc))) {
+    titleDoc = '';
+  }
   const record = {
     id: user.id,
     name,
@@ -196,14 +214,26 @@ function persistClientSession(user, email) {
     residentialAddress: residential,
     farm_location: farm,
     farmLocation: farm,
-    title_document: user.title_document || user.titleDocument || '',
+    title_document: titleDoc,
     is_verified: status === 'approved' ? true : (user.is_verified || false),
     status
   };
-  localStorage.setItem('farmez_role', 'client');
-  localStorage.setItem('farmez_logged_in', 'true');
-  localStorage.setItem('farmez_user_role', 'client');
-  localStorage.setItem('farmez_user', JSON.stringify(record));
+  const payload = JSON.stringify(record);
+  const write = (key, value) => {
+    try {
+      localStorage.setItem(key, value);
+    } catch (err) {
+      const msg = String((err && err.message) || err || '');
+      if (!/quota/i.test(msg) && err && err.name !== 'QuotaExceededError') throw err;
+      try { localStorage.removeItem('farmez_job_flow'); } catch (e) { /* ignore */ }
+      try { localStorage.removeItem('farmez_agency_ratings'); } catch (e) { /* ignore */ }
+      localStorage.setItem(key, value);
+    }
+  };
+  write('farmez_role', 'client');
+  write('farmez_logged_in', 'true');
+  write('farmez_user_role', 'client');
+  write('farmez_user', payload);
   if (window.FarmEZSession) FarmEZSession.stamp('client');
   return record;
 }
