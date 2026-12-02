@@ -134,9 +134,14 @@
   let ownedJobIds = new Set();
 
   function postingKey(flow) {
+    // Prefer jobId+agencyId so distinct client posts never collapse into an older
+    // seed/demo row that happens to share title/dates with the same agency.
+    const jobId = String(flow?.jobId || '').trim();
+    const agencyKey = String(flow?.agencyId || flow?.agencyName || '').trim().toLowerCase();
+    if (jobId) return `job:${jobId}::agency:${agencyKey}`;
     return [
       String(flow?.clientName || flow?.clientId || '').trim().toLowerCase(),
-      String(flow?.agencyName || flow?.agencyId || '').trim().toLowerCase(),
+      agencyKey,
       String(flow?.jobTitle || flow?.title || '').trim().toLowerCase(),
       flow?.startDate || flow?.dateNeeded || '',
       flow?.endDate || '',
@@ -615,6 +620,97 @@
       }
     }
 
+    // Agency fallback: labor_requests where this agency was selected, even if job_flows
+    // was missing/failed to persist or agencyId on the flow drifted.
+    const synthesizedUploads = [];
+    if (api && agencyId && typeof api.getLaborRequestsByAgency === 'function') {
+      try {
+        const requests = await api.getLaborRequestsByAgency(agencyId) || [];
+        for (const req of requests) {
+          if (!req || !req.id) continue;
+          const flowKey = `flow_${req.id}_${agencyId}`;
+          if (remote.some((row) => row && (sameId(row.id, flowKey) || (sameId(row.jobId, req.id) && sameId(row.agencyId, agencyId))))) {
+            continue;
+          }
+          let row = null;
+          if (typeof api.getJobFlow === 'function') {
+            try { row = await api.getJobFlow(flowKey); } catch (e) { row = null; }
+          }
+          if (row && row.id) {
+            remote.push(row);
+            continue;
+          }
+          // Synthesize an inbox row from the labor request so Agency 01 (and peers)
+          // still see the client's selection when the flow doc is absent.
+          const statusRaw = String(req.status || '').toLowerCase();
+          let flowStatus = FLOW.REQUEST_SENT;
+          if (/declin|reject/.test(statusRaw)) flowStatus = FLOW.REJECTED;
+          else if (/complet/.test(statusRaw)) flowStatus = FLOW.JOB_COMPLETED;
+          else if (/progress|active|deploy/.test(statusRaw)) flowStatus = FLOW.JOB_IN_PROGRESS;
+          else if (/approv|accept/.test(statusRaw)) flowStatus = FLOW.AGENCY_APPROVED;
+          const created = req.date_posted || req.datePosted || req.created_at || req.createdAt || new Date().toISOString();
+          const createdIso = typeof created === 'object' && created && typeof created.toDate === 'function'
+            ? created.toDate().toISOString()
+            : (typeof created === 'string' ? created : new Date().toISOString());
+          let clientName = req.client_name || req.clientName || '';
+          const clientKey = req.client_id || req.clientId || '';
+          if (!clientName && clientKey && typeof api.getClient === 'function') {
+            try {
+              const clientDoc = await api.getClient(clientKey);
+              clientName = clientDoc?.full_name || clientDoc?.fullName || clientDoc?.name || '';
+            } catch (e) { /* ignore */ }
+          }
+          const synthesized = {
+            id: flowKey,
+            jobId: String(req.id),
+            agencyId: String(agencyId),
+            agencyName: agencyName || req.agency_name || req.agencyName || 'Agency',
+            clientId: clientKey || null,
+            clientName: clientName || 'Client',
+            flowStatus,
+            underReview: false,
+            jobTitle: req.title || req.jobTitle || 'Job Request',
+            workType: req.work_type || req.workType || 'General',
+            farmCategory: req.farm_category || req.farmCategory || 'General Agriculture',
+            skills: req.skills || req.job_types || [],
+            experienceYears: Number(req.experience_years ?? req.experienceYears) || 0,
+            location: req.location || req.farm_location || '',
+            farmSites: Array.isArray(req.farm_sites) ? req.farm_sites : (Array.isArray(req.farmSites) ? req.farmSites : []),
+            farms: Array.isArray(req.farms) ? req.farms : [],
+            workerDistributionMode: req.worker_distribution_mode || req.workerDistributionMode || 'per_farm_quota',
+            workersNeeded: Number(req.workers_needed ?? req.workersNeeded) || 1,
+            maleWorkersNeeded: req.male_workers_needed ?? req.maleWorkersNeeded ?? null,
+            femaleWorkersNeeded: req.female_workers_needed ?? req.femaleWorkersNeeded ?? null,
+            startDate: req.start_date || req.startDate || '',
+            endDate: req.end_date || req.endDate || '',
+            startTime: req.start_time || req.startTime || '',
+            endTime: req.end_time || req.endTime || '',
+            durationWeeks: Number(req.duration_weeks ?? req.durationWeeks) || 1,
+            hourlyRate: clampDailyRate(req.hourly_rate ?? req.hourlyRate),
+            notes: req.notes || '',
+            dateNeeded: req.start_date || req.startDate || req.date_needed || '',
+            contract: null,
+            deployment: {
+              workersAssigned: 0,
+              workerIds: [],
+              startDate: req.start_date || req.startDate || '',
+              endDate: req.end_date || req.endDate || '',
+              status: 'not_assigned',
+              agencyContactPerson: '',
+              agencyContactPhone: '',
+            },
+            messages: [],
+            createdAt: createdIso,
+            updatedAt: createdIso,
+          };
+          remote.push(synthesized);
+          synthesizedUploads.push(synthesized);
+        }
+      } catch (e) {
+        console.warn('Could not load agency-selected labor requests.', e);
+      }
+    }
+
     let local = [];
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -625,7 +721,7 @@
 
     const byId = new Map();
     remote.forEach((flow) => { if (flow && flow.id) byId.set(flow.id, flow); });
-    const uploads = [];
+    const uploads = [...synthesizedUploads];
     (Array.isArray(local) ? local : []).forEach((flow) => {
       if (!flow || !flow.id) return;
       const flowClientName = String(flow.clientName || '').trim().toLowerCase();
@@ -890,6 +986,8 @@
       farms: Array.isArray(job.farms) ? job.farms : (Array.isArray(job.farmSites) ? job.farmSites : []),
       workerDistributionMode: job.workerDistributionMode || job.worker_distribution_mode || 'per_farm_quota',
       workersNeeded: job.workersNeeded || 1,
+      maleWorkersNeeded: job.maleWorkersNeeded != null ? job.maleWorkersNeeded : null,
+      femaleWorkersNeeded: job.femaleWorkersNeeded != null ? job.femaleWorkersNeeded : null,
       startDate: job.startDate || job.dateNeeded || '',
       endDate: job.endDate || '',
       startTime: job.startTime || '',
@@ -1111,6 +1209,8 @@
       farmSites: Array.isArray(flow.farmSites) ? flow.farmSites : [],
       workerDistributionMode: flow.workerDistributionMode || 'per_farm_quota',
       workersNeeded: flow.workersNeeded,
+      maleWorkersNeeded: flow.maleWorkersNeeded != null ? flow.maleWorkersNeeded : null,
+      femaleWorkersNeeded: flow.femaleWorkersNeeded != null ? flow.femaleWorkersNeeded : null,
       hourlyRate: flow.hourlyRate,
       dateNeeded: flow.dateNeeded || flow.startDate,
       startDate: flow.startDate || flow.dateNeeded || '',

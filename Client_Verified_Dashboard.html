@@ -575,6 +575,29 @@
             font-size: 14px;
         }
 
+        .rate-min-hint {
+            margin: 8px 0 0;
+            font-size: 12px;
+            color: #6f9a7c;
+        }
+
+        .rate-min-warning {
+            margin: 8px 0 0;
+            font-size: 12px;
+            color: #b45309;
+            font-weight: 600;
+        }
+
+        #hourlyRate.is-below-min {
+            border-color: #d97706;
+            box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.14);
+        }
+
+        #preferredOfferGroup[hidden],
+        #dailyRateWarning[hidden] {
+            display: none !important;
+        }
+
         .form-row-dates {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -973,7 +996,7 @@
         .help-ticket-btn:hover { background: #145c2c; }
         @media (max-width: 1100px) { .agency-cards-grid, .analytics-grid { grid-template-columns: 1fr; } .messages-layout { grid-template-columns: 1fr; } .two-col-dashboard { grid-template-columns: 1fr; } .help-support-grid { grid-template-columns: 1fr; } }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20260301n">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261202lock1">
     <link rel="stylesheet" href="css/client-job-board.css?v=20261128s">
 </head>
 <body>
@@ -1049,7 +1072,7 @@
 
             <div class="section-block crew-match-board" id="recommendedAgenciesSection" hidden>
                 <div class="crew-match-head">
-                    <p class="crew-match-kicker">Best matches</p>
+                    <p class="crew-match-kicker">Matching</p>
                     <h3>Crews that fit your posted job</h3>
                     <p>Ranked by skills, location, capacity, rate, experience and rating.</p>
                 </div>
@@ -1180,7 +1203,7 @@
             </div>
             <div id="requestMatchesPane" hidden>
                 <div class="crew-match-head">
-                    <p class="crew-match-kicker">Best matches</p>
+                    <p class="crew-match-kicker">Matching</p>
                     <h1>Crews that fit your posted job</h1>
                     <p>Ranked by skills, location, capacity, rate, experience and rating.</p>
                 </div>
@@ -1191,10 +1214,18 @@
                     <input type="number" id="filterRate" placeholder="Max daily rate (₱)" min="0" step="1">
                     <input type="number" step="0.1" id="filterRating" placeholder="Min rating">
                     <select id="filterVerification"><option value="">All verification</option><option value="verified">Verified only</option><option value="unverified">Pending verification</option></select>
-                    <input type="search" id="matchedOtherSearch" placeholder="Search agency name">
                     <button type="button" class="btn-primary-sm" id="requestsCostCompareBtn">Compare and confirm</button>
                 </div>
                 <div id="matchedAgenciesList"></div>
+                <div class="match-agency-search" id="matchedAgencySearch">
+                    <h3>Search another agency</h3>
+                    <p>Looking for a specific partner? Search by name or area.</p>
+                    <label class="match-agency-search-field">
+                        <i class="fas fa-search" aria-hidden="true"></i>
+                        <input type="search" id="matchedOtherSearch" placeholder="Search agency by name or area" aria-label="Search another agency">
+                    </label>
+                    <div id="matchedAgencySearchResults" class="match-agency-search-results"></div>
+                </div>
             </div>
         </div>
 
@@ -1449,7 +1480,17 @@
                 <option>Mixed Agriculture</option>
                 <option>General Agriculture</option>
             </select></div>
-            <div class="form-group"><label>Daily rate (₱) *</label><input type="text" inputmode="numeric" id="hourlyRate" autocomplete="off" placeholder="At least 450 per worker" required></div>
+            <div class="form-group" id="dailyRateGroup">
+                <label for="hourlyRate">Daily rate (₱) *</label>
+                <input type="number" id="hourlyRate" inputmode="numeric" min="450" step="1" autocomplete="off" placeholder="450 or higher" required>
+                <p class="form-hint rate-min-hint" id="dailyRateMinHint">* Minimum ₱450 per worker per day. The posted salary cannot go below ₱450.</p>
+                <p class="form-hint rate-min-warning" id="dailyRateWarning" hidden>* Amounts below ₱450 cannot be the posted salary. Enter at least ₱450 above. Use the field below only to note a preferred lower offer.</p>
+            </div>
+            <div class="form-group" id="preferredOfferGroup" hidden>
+                <label for="preferredOfferRate">Preferred offer below minimum (₱)</label>
+                <input type="number" id="preferredOfferRate" inputmode="numeric" min="1" step="1" autocomplete="off" placeholder="e.g. 250 — note only, not the posted rate">
+                <p class="form-hint">Optional. Agencies still see the posted daily rate of at least ₱450. This preferred amount is recorded as a note only.</p>
+            </div>
             <div class="form-group"><label>Years of experience</label><input type="number" id="experienceYears" min="0" step="1" value="0"></div>
             <div class="form-group"><label for="workersNeeded">Workers needed *</label><input type="number" id="workersNeeded" min="1" step="1" placeholder="How many workers this farm needs" required></div>
 
@@ -1538,27 +1579,33 @@
     </div>
 </div>
 
-<!-- Auto-match results popup: agencies ranked for the client's labor request -->
+<!-- Matching results popup: agencies ranked for the client's labor request -->
 <div id="matchResultsModal" class="modal">
     <div class="modal-content crew-match-sheet">
         <div class="crew-match-sheet-top">
             <div class="crew-match-head">
-                <p class="crew-match-kicker">Best matches</p>
+                <p class="crew-match-kicker">Matching</p>
                 <h2>Crews that fit your posted job</h2>
                 <p id="matchResultsSubtitle" hidden style="display:none;"></p>
             </div>
             <button type="button" id="closeMatchResultsBtn" aria-label="Close"><i class="fas fa-times"></i></button>
         </div>
         <div id="matchResultsJobSummary" class="crew-match-job" hidden style="display:none;"></div>
-        <div id="matchResultsList"></div>
-        <div id="matchOtherAgencies">
-            <h3>Other agencies</h3>
-            <input type="search" id="matchOtherSearch" placeholder="Search a preferred agency by name or area">
-            <div id="matchOtherList"></div>
-        </div>
-        <div class="crew-match-sheet-actions">
-            <button type="button" class="btn-primary-sm" id="matchViewAllBtn">Compare and confirm</button>
-            <button type="button" class="btn-outline-sm" id="matchResultsDoneBtn">Done</button>
+        <div id="matchResultsList" class="crew-match-sheet-body"></div>
+        <div class="crew-match-sheet-footer">
+            <div id="matchOtherAgencies" class="match-agency-search" style="display:block;">
+                <h3>Search another agency</h3>
+                <p>Looking for a specific partner? Search by name or area.</p>
+                <label class="match-agency-search-field">
+                    <i class="fas fa-search" aria-hidden="true"></i>
+                    <input type="search" id="matchOtherSearch" placeholder="Search agency by name or area" aria-label="Search another agency" autocomplete="off">
+                </label>
+                <div id="matchOtherList"></div>
+            </div>
+            <div class="crew-match-sheet-actions">
+                <button type="button" class="btn-primary-sm" id="matchViewAllBtn">Compare and confirm</button>
+                <button type="button" class="btn-outline-sm" id="matchResultsDoneBtn">Done</button>
+            </div>
         </div>
     </div>
 </div>
@@ -1710,13 +1757,13 @@
 <script src="js/farmez-labor-types.js?v=20261128d"></script>
 <script src="js/farmez-service-search.js"></script>
 <script src="js/farmez-service-autocomplete.js?v=20260301a"></script>
-<script type="module" src="js/firebase-api-bridge.js?v=20261202deploy"></script>
+<script type="module" src="js/firebase-api-bridge.js?v=20261202agency01"></script>
     <script src="js/account-status.js?v=20261106p"></script>
 <script src="js/application-support.js"></script>
 <script src="js/farmez-mock-registry.js"></script>
 <script src="js/farmez-notifications.js?v=20261028ax"></script>
 <script src="js/farmez-support-tickets.js"></script>
-<script src="js/job-request-flow.js?v=20261202deploy"></script>
+<script src="js/job-request-flow.js?v=20261202agency01"></script>
 <script src="js/posting-validation.js?v=20261128d"></script>
 <script src="js/posting-match-service.js?v=20261202b"></script>
 <script src="js/partnership-service.js?v=20261128d"></script>
@@ -1725,7 +1772,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js?v=20261202docs"></script>
-<script src="js/client-verified-portal.js?v=20261202deploy"></script>
+<script src="js/client-verified-portal.js?v=20261202agency01"></script>
     <script src="js/client-verified-dashboard.boot.js?v=20260301n"></script>
 </body>
 </html>

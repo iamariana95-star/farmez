@@ -1838,7 +1838,6 @@
     const breakdown = scored?.breakdown || agency.breakdown || raw?.breakdown || {};
     const locked = agencyLockedOut(job, agency.id);
     const chosen = chosenAgencyId(job) && String(chosenAgencyId(job)) === String(agency.id);
-    const blocked = locked;
     const jobId = options.jobId || job?.id || '';
     const place = shortPlace(agency.serviceArea) || 'Service area not added yet';
     const years = yearsInServiceLabel(agency.yearsInBusiness);
@@ -1859,17 +1858,24 @@
       }).join('')}</ul>`
       : '<p class="crew-fit-each">Worker names appear when this agency shares its crew.</p>';
     const eachLine = skills.length ? `<p class="crew-fit-each">Each worker: ${escapeHtml(skills.join(' · '))}</p>` : '';
-    return `<article class="crew-fit-card${chosen ? ' is-chosen' : ''}${locked ? ' is-locked' : ''}">
+    // After one agency is selected, non-chosen cards stay visible but fully inert.
+    const lockedActions = locked
+      ? `<button type="button" class="crew-fit-primary" disabled tabindex="-1">Closed</button>`
+      : `<button type="button" class="crew-fit-ghost" data-action="view-comparison" data-agency-id="${escapeHtml(agency.id)}"${jobAttr}>View details</button>
+        <button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">Profile</button>
+        <button type="button" class="crew-fit-ghost" data-action="chat-now" data-agency-id="${escapeHtml(agency.id)}"${jobAttr}>Chat</button>
+        ${options.showSend !== false && jobId ? `<button type="button" class="crew-fit-primary" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}"${jobAttr} ${chosen ? 'disabled' : ''}>${chosen ? 'Selected' : 'Select agency'}</button>` : ''}`;
+    return `<article class="crew-fit-card${chosen ? ' is-chosen' : ''}${locked ? ' is-locked' : ''}"${locked ? ' aria-disabled="true"' : ''}${chosen ? ' data-selected-agency="1"' : ''}>
       <header class="crew-fit-top">
         <div>
-          <h3>${escapeHtml(agency.name)}${chosen ? '<span class="crew-fit-picked">Selected</span>' : ''}</h3>
+          <h3>${escapeHtml(agency.name)}${chosen ? '<span class="crew-fit-picked">Selected</span>' : ''}${locked ? '<span class="crew-fit-picked is-closed">Closed</span>' : ''}</h3>
           <p class="crew-fit-place"><i class="fas fa-map-marker-alt" aria-hidden="true"></i> ${escapeHtml(place)} · ${escapeHtml(years)}</p>
         </div>
         <div class="crew-fit-score" style="--score:${score}" aria-label="${score}% match">
           <div class="crew-fit-score-inner"><strong>${score}%</strong><span>match</span></div>
         </div>
       </header>
-      ${matchScaleButton(agency.id, jobId, score)}
+      ${locked ? `<div class="scale-open is-static" aria-hidden="true"><span class="scale-open-copy"><strong>Match scales</strong><small>Closed after agency selection</small></span><em>${score}%</em></div>` : matchScaleButton(agency.id, jobId, score)}
       ${chips.length ? `<div class="crew-fit-chips">${chips.map((chip) => `<span>${escapeHtml(chip)}</span>`).join('')}</div>` : ''}
       ${workersHtml}
       ${eachLine}
@@ -1878,10 +1884,7 @@
         <div class="crew-fit-rating"><span><i aria-hidden="true">★</i> ${escapeHtml(rating.label)}</span><small>${escapeHtml(rating.years)}</small></div>
       </footer>
       <div class="crew-fit-actions">
-        <button type="button" class="crew-fit-ghost" data-action="view-comparison" data-agency-id="${escapeHtml(agency.id)}"${jobAttr}>View details</button>
-        <button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">Profile</button>
-        <button type="button" class="crew-fit-ghost" data-action="chat-now" data-agency-id="${escapeHtml(agency.id)}"${jobAttr}>Chat</button>
-        ${options.showSend !== false && jobId ? `<button type="button" class="crew-fit-primary" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}"${jobAttr} ${blocked || chosen ? 'disabled' : ''}>${chosen ? 'Selected' : locked ? 'Closed' : 'Select agency'}</button>` : ''}
+        ${lockedActions}
       </div>
     </article>`;
   }
@@ -1998,28 +2001,59 @@
     return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
-  /** Visual stage for the job board. Declined stays its own color; the Sent pill still includes it. */
+  /**
+   * Visual/filter stage for the job board.
+   * Declined stays its own color; the Sent tab still includes pure declines.
+   * Ignore historical rejected flows once a later live request exists for the job.
+   */
   function postingStage(job) {
     const status = String(job.status || '');
-    const flows = flowsForJob(job).map((flow) => String(flow.flowStatus || ''));
-    const has = (...keys) => flows.some((item) => keys.includes(item));
-    if (has('rejected') || /declined/i.test(status)) return 'declined';
+    const statusLc = status.toLowerCase();
+    const Flow = flowApi();
+    const F = Flow?.FLOW || {};
+    const rejectedKey = F.REJECTED || 'rejected';
+    const allFlows = flowsForJob(job);
+    const liveStatuses = allFlows
+      .filter((flow) => String(flow.flowStatus || '') !== rejectedKey)
+      .map((flow) => String(flow.flowStatus || ''));
+    const has = (...keys) => liveStatuses.some((item) => keys.includes(item));
+    const onlyRejected = allFlows.length > 0 && liveStatuses.length === 0;
+
+    // Rematch after decline uses Matched / Matching labels — treat as posted, not Sent.
+    if (onlyRejected || (/declined|rejected/i.test(status) && !liveStatuses.length)) {
+      if (/matched|matching|posted|request posted/i.test(statusLc)) return 'posted';
+      return 'declined';
+    }
+
     if (
-      has('job_completed', 'rated_archived', 'terminated_by_parties')
-      || /completed|rated|ended|cancelled/i.test(status)
+      has(F.JOB_COMPLETED || 'job_completed', F.RATED_ARCHIVED || 'rated_archived', F.TERMINATED || 'terminated_by_parties')
+      || /completed|rated|ended|cancelled|terminated/i.test(statusLc)
     ) return 'completed';
+
     if (
-      has('job_in_progress', 'workers_deployed', 'extension_pending')
-      || /job in progress|^active$|workers deployed|assigned workers|extension pending/i.test(status)
+      has(F.JOB_IN_PROGRESS || 'job_in_progress', F.WORKERS_DEPLOYED || 'workers_deployed', F.EXTENSION_PENDING || 'extension_pending')
+      || /job in progress|(^|\b)in progress\b|(^|\b)active\b|workers deployed|assigned workers|extension pending|deployment scheduled/i.test(statusLc)
     ) return 'active';
+
+    // Agency responded (offer / approve / contract) — Approved tab, not Sent.
     if (
-      has('agency_approved', 'offer_confirmed', 'workers_confirmed', 'contract_pending_review', 'revision_requested', 'agreement_confirmed')
-      || /agency approved|offer confirmed|workers confirmed|contract pending|revision requested|agreement confirmed/i.test(status)
+      has(
+        F.AGENCY_APPROVED || 'agency_approved',
+        F.OFFER_PENDING || 'offer_pending',
+        F.OFFER_CONFIRMED || 'offer_confirmed',
+        F.WORKERS_CONFIRMED || 'workers_confirmed',
+        F.CONTRACT_PENDING || 'contract_pending_review',
+        F.REVISION_REQUESTED || 'revision_requested',
+        F.AGREEMENT_CONFIRMED || 'agreement_confirmed'
+      )
+      || /agency approved|offer pending|offer confirmed|workers confirmed|contract pending|revision requested|agreement confirmed|ready to deploy/i.test(statusLc)
     ) return 'approved';
+
     if (
-      has('request_sent', 'waiting', 'offer_pending')
-      || /request sent|sent to agency|waiting for agency|offer pending|agency selected/i.test(status)
+      has(F.REQUEST_SENT || 'request_sent', F.WAITING || 'waiting')
+      || /request sent|sent to agency|waiting for agency|agency selected|under review/i.test(statusLc)
     ) return 'sent';
+
     return 'posted';
   }
 
@@ -2405,14 +2439,24 @@
     }
     const catalog = getAgencyCatalog().map(normalizeAgencyCard).filter(Boolean);
     const rankedIds = new Set(ranked.map((a) => a.id));
-    let others = catalog.filter((a) => !rankedIds.has(a.id) || q);
-    if (q) others = catalog.filter((a) => [a.name, a.serviceArea, ...(a.jobTypes || [])].join(' ').toLowerCase().includes(q));
-    html += `<h3 class="match-section-title" style="font-size:12px;margin:10px 0 4px;">Other / search agencies</h3>`;
-    html += others.length
-      ? `<div class="crew-fit-grid">${others.slice(0, 6).map((a) => renderAgencyCard(a, { jobId: state.viewingMatchJobId, job })).join('')}</div>`
-      : (q ? '<p class="empty-note" style="padding:6px;margin:0;">No other agencies match that search.</p>' : '');
+    let others = catalog.filter((a) => !rankedIds.has(a.id));
+    if (q) {
+      others = catalog.filter((a) => [a.name, a.serviceArea, ...(a.jobTypes || [])].join(' ').toLowerCase().includes(q));
+    } else {
+      others = others.slice(0, 6);
+    }
+    const searchResultsEl = document.getElementById('matchedAgencySearchResults');
+    const othersHtml = others.length
+      ? `<div class="crew-fit-grid">${others.slice(0, q ? 12 : 6).map((a) => renderAgencyCard(a, { jobId: state.viewingMatchJobId, job })).join('')}</div>`
+      : (q ? '<p class="empty-note" style="padding:6px;margin:0;">No agencies match that search.</p>'
+        : '<p class="empty-note" style="padding:6px;margin:0;">Type a name or area below to find an agency outside the ranked Matching list.</p>');
+    if (searchResultsEl) {
+      searchResultsEl.innerHTML = othersHtml;
+    } else {
+      html += `<div class="match-agency-search-results">${othersHtml}</div>`;
+    }
     if (!ranked.length && !others.length) {
-      html = `<div class="no-match-panel"><p><strong>No agencies or workers currently satisfy this request.</strong> Your posting stays saved. Search Other agencies below (fallback), widen skills/location, or wait for more verified partners.</p></div>` + html;
+      html = `<div class="no-match-panel"><p><strong>No agencies or workers currently satisfy this request.</strong> Your posting stays saved. Use the search below to look up another agency, widen skills/location, or wait for more verified partners.</p></div>` + html;
     }
     listEl.innerHTML = html;
     document.getElementById('matchedSeeMoreBtn')?.addEventListener('click', () => {
@@ -3517,7 +3561,11 @@
     const Flow = flowApi();
     if (chosenAgencyId(job)) return;
 
-    const selectedId = String(agency.id || agencyId || '');
+    const selectedId = String(agency.id || agencyId || '').trim();
+    if (!selectedId) {
+      Swal.fire('Agency missing', 'Could not resolve this agency’s id. Pick another match or refresh and try again.', 'warning');
+      return;
+    }
     // Lock the ranked list the client reviewed — late rematch must not inject more cards.
     freezeJobMatches(job.id);
     job.status = Flow ? Flow.getClientLabel(Flow.FLOW.REQUEST_SENT) : 'Request Sent to Agency';
@@ -3528,18 +3576,35 @@
 
     let flow = null;
     if (Flow) {
-      flow = Flow.createFlowFromJob(job, agency, getClientInfo(), { flowStatus: Flow.FLOW.REQUEST_SENT });
+      const clientInfo = getClientInfo();
+      flow = Flow.createFlowFromJob(job, { ...agency, id: selectedId }, clientInfo, { flowStatus: Flow.FLOW.REQUEST_SENT });
       if (flow && (flow.flowStatus === Flow.FLOW.MATCHED || flow.flowStatus === Flow.FLOW.REQUEST_POSTED)) {
         flow = Flow.setFlowStatus(flow, Flow.FLOW.REQUEST_SENT, { underReview: false });
       }
-      Flow.addMessage(flow, 'client', `[Job Request Submitted]\nTitle: ${job.title}\nType of work: ${job.workType}\nWorkers: ${job.workersNeeded}\nFarms: ${farmSitesSummary(job.farmSites || job.farms) || job.location}\nDistribution: ${job.workerDistributionMode || 'per_farm_quota'}\nDaily rate: ${formatPeso(job.hourlyRate)}\nYears of experience: ${experienceLabel(job.experienceYears)}\nSkills: ${(job.skills || []).join(', ')}`);
+      if (flow) {
+        flow.agencyId = selectedId;
+        flow.agencyName = agency.name || flow.agencyName;
+        if (clientInfo?.id) flow.clientId = clientInfo.id;
+        if (clientInfo?.name) flow.clientName = clientInfo.name;
+        Flow.upsertFlow(flow);
+      }
+      const preferredLine = Number(job.preferredOfferRate) > 0
+        ? `\nPreferred offer below minimum: ${formatPeso(job.preferredOfferRate)} (note only)`
+        : '';
+      if (flow) {
+        Flow.addMessage(flow, 'client', `[Job Request Submitted]\nTitle: ${job.title}\nType of work: ${job.workType}\nWorkers: ${job.workersNeeded}\nFarms: ${farmSitesSummary(job.farmSites || job.farms) || job.location}\nDistribution: ${job.workerDistributionMode || 'per_farm_quota'}\nDaily rate: ${formatPeso(job.hourlyRate)}${preferredLine}\nYears of experience: ${experienceLabel(job.experienceYears)}\nSkills: ${(job.skills || []).join(', ')}`);
+      }
       // Do not publish MATCHED flows for other ranked agencies after a real selection —
       // that path was expanding the client match UI and notifying agencies that were never chosen.
+      // selected_agency_id is the agency inbox key — Agency 01 hydrates from this when job_flows lag.
       if (window.farmezAPI?.updateLaborRequest && job.id) {
         window.farmezAPI.updateLaborRequest(job.id, {
           selected_agency_id: selectedId,
           agencyId: selectedId,
           agencyName: agency.name,
+          agency_name: agency.name,
+          client_name: clientInfo?.name || '',
+          clientName: clientInfo?.name || '',
           status: 'Request Sent to Agency',
         }).catch(() => {});
       }
@@ -3750,11 +3815,13 @@
   function primaryFlowForJob(job) {
     const flows = flowsForJob(job);
     if (!flows.length) return null;
+    const Flow = flowApi();
+    const rejectedKey = Flow?.FLOW?.REJECTED || 'rejected';
     if (job?.agencyId) {
       const matched = flows.find((flow) => String(flow.agencyId) === String(job.agencyId));
       if (matched) return matched;
     }
-    return flows[0];
+    return flows.find((flow) => String(flow.flowStatus || '') !== rejectedKey) || flows[0];
   }
 
   function farmProgressRows(flow, job) {
@@ -4968,7 +5035,6 @@
       const score = toMatchPercent(scored.score ?? agency.compatibility ?? agency.score);
       const locked = agencyLockedOut(job, agency.id);
       const chosen = chosenAgencyId(job) && String(chosenAgencyId(job)) === String(agency.id);
-      const blocked = locked;
       const headcount = crewHeadcount(job, agency, row.workers);
       const preview = shownCrew(job, agency).slice(0, 2);
       const extra = Math.max(0, (headcount || preview.length) - preview.length);
@@ -4983,12 +5049,14 @@
       const moreLine = extra ? `+ ${extra} more in this crew` : (preview.length ? '' : 'Crew not shared yet');
       const previewHtml = `<ul class="confirm-preview">${previewSlots}</ul><p class="confirm-more">${escapeHtml(moreLine)}</p>`;
       const actions = chosen
-        ? `<button type="button" class="crew-fit-primary" data-action="confirm-selected">Confirm</button>${canRate ? `<button type="button" class="crew-fit-ghost" data-action="rate-agency" data-agency-id="${escapeHtml(agency.id)}" data-agency-name="${escapeHtml(agency.name)}" data-job-id="${escapeHtml(job.id)}">Rate</button>` : ''}`
-        : `<button type="button" class="crew-fit-primary" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}" data-job-id="${escapeHtml(job.id)}" ${blocked ? 'disabled' : ''}>${locked ? 'Closed' : 'Select agency'}</button><button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">View</button>`;
-      return `<article class="confirm-card ${statusClassName}${locked ? ' is-locked' : ''}">
+        ? `<button type="button" class="crew-fit-primary" data-action="confirm-selected">Confirm / Done</button>${canRate ? `<button type="button" class="crew-fit-ghost" data-action="rate-agency" data-agency-id="${escapeHtml(agency.id)}" data-agency-name="${escapeHtml(agency.name)}" data-job-id="${escapeHtml(job.id)}">Rate</button>` : ''}`
+        : locked
+          ? `<button type="button" class="crew-fit-primary" disabled tabindex="-1">Closed</button>`
+          : `<button type="button" class="crew-fit-primary" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}" data-job-id="${escapeHtml(job.id)}">Select agency</button><button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">View</button>`;
+      return `<article class="confirm-card ${statusClassName}${locked ? ' is-locked' : ''}"${locked ? ' aria-disabled="true"' : ''}>
         <div class="confirm-pills"><span class="confirm-status ${statusClassName}">${status}</span><span class="confirm-match">${score}% match</span></div>
         <h3>${escapeHtml(agency.name)}</h3>
-        ${matchScaleButton(agency.id, job.id, score)}
+        ${locked ? `<div class="scale-open is-static" aria-hidden="true"><span class="scale-open-copy"><strong>Match scales</strong><small>Closed after agency selection</small></span><em>${score}%</em></div>` : matchScaleButton(agency.id, job.id, score)}
         <dl class="confirm-stats">
           <div><dt>Workers</dt><dd>${headcount == null ? '—' : headcount}</dd></div>
           <div><dt>Daily pay</dt><dd>${escapeHtml(plainRate(crewRateRange((job ? qualifiedCrew(job, agency) : crewRecords(agency)), agency)))}</dd></div>
@@ -5080,9 +5148,10 @@
       </section>`;
     if (actions) {
       const selectLabel = chosen ? 'Selected' : locked ? 'Closed' : 'Select agency';
-      actions.innerHTML = `
-        <button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">View profile</button>
-        <button type="button" class="crew-fit-primary" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}" ${job?.id ? `data-job-id="${escapeHtml(job.id)}"` : ''} ${locked || chosen ? 'disabled' : ''}>${selectLabel}</button>`;
+      actions.innerHTML = locked
+        ? `<button type="button" class="crew-fit-primary" disabled tabindex="-1">Closed</button>`
+        : `<button type="button" class="crew-fit-ghost" data-action="view-profile" data-agency-id="${escapeHtml(agency.id)}">View profile</button>
+        <button type="button" class="crew-fit-primary" data-action="send-request" data-agency-id="${escapeHtml(agency.id)}" ${job?.id ? `data-job-id="${escapeHtml(job.id)}"` : ''} ${chosen ? 'disabled' : ''}>${selectLabel}</button>`;
     }
     modal.style.display = 'flex';
   }
@@ -5309,8 +5378,6 @@
     }
 
     const visible = list;
-    const otherAgencies = document.getElementById('matchOtherAgencies');
-    if (otherAgencies) otherAgencies.hidden = true;
 
     if (subtitleEl) {
       if (alreadyChosen) {
@@ -5318,7 +5385,7 @@
         subtitleEl.hidden = false;
         subtitleEl.style.display = '';
       } else {
-        subtitleEl.textContent = 'Ranked matches only. No agency is selected yet. Review the list, then choose who should receive this job.';
+        subtitleEl.textContent = 'Matching ranks agencies for review only. No agency is selected yet — choose who should receive this job, or search another agency below.';
         subtitleEl.hidden = false;
         subtitleEl.style.display = '';
       }
@@ -5329,11 +5396,11 @@
     }
 
     if (!list.length) {
-      listEl.innerHTML = '';
+      listEl.innerHTML = '<p class="empty-note" style="padding:4px;margin:8px 0 0;font-size:13px;">No ranked matches yet. Use the search below to look up another agency.</p>';
     } else {
       const heading = alreadyChosen
         ? 'Selected agency'
-        : `Top ${list.length} agencies closest to your requirements`;
+        : `Matching · top ${list.length} agencies closest to your requirements`;
       listEl.innerHTML = `<p style="font-size:13px;color:#0f4b2b;margin:14px 0 8px;"><strong>${heading}</strong></p>`
         + `<div class="crew-fit-grid">${visible.map((m, idx) => matchCardHtml(m, idx, job)).join('')}</div>`;
       if (!alreadyChosen && !state.matchShowAll && list.length > visible.length) {
@@ -5341,39 +5408,67 @@
       }
     }
 
-    const otherWrap = document.getElementById('matchOtherAgencies');
-    if (otherWrap) {
-      // Never surface catalog "other agencies" after a selection — that looked like a rematch bug.
-      if (alreadyChosen || frozen) {
-        otherWrap.hidden = true;
-        const listOther = document.getElementById('matchOtherList');
-        if (listOther) listOther.innerHTML = '';
-      } else {
-        const q = (document.getElementById('matchOtherSearch')?.value || state.otherAgencyQuery || '').trim().toLowerCase();
-        const rankedIds = new Set(list.map((a) => a.id));
-        let others = getAgencyCatalog().map(normalizeAgencyCard).filter(Boolean);
-        if (q) {
-          others = others.filter((a) => [a.name, a.serviceArea, ...(a.jobTypes || [])].join(' ').toLowerCase().includes(q));
-        } else {
-          others = others.filter((a) => !rankedIds.has(a.id)).slice(0, 6);
-        }
-        const listOther = document.getElementById('matchOtherList');
-        if (listOther) {
-          const emptyFallback = !list.length
-            ? '<p class="empty-note" style="padding:4px;margin:0;font-size:12px;">No other agencies listed yet. Try searching by name or area.</p>'
-            : '';
-          listOther.innerHTML = others.length
-            ? `<div class="crew-fit-grid">${others.map((a) => matchCardHtml(a, 99, job, { other: true })).join('')}</div>`
-            : (q ? '<p class="empty-note" style="padding:4px;margin:0;font-size:12px;">No other agencies match that search.</p>' : emptyFallback);
-        }
-      }
-    }
+    renderMatchAgencySearchPanel(job, list, alreadyChosen);
 
     modal.style.display = 'flex';
     document.getElementById('matchSeeMoreBtn')?.addEventListener('click', () => {
       state.matchShowAll = true;
       openMatchResultsModal(job, list);
     });
+  }
+
+  function setMatchAgencySearchVisible(visible) {
+    const otherWrap = document.getElementById('matchOtherAgencies');
+    if (!otherWrap) return null;
+    if (visible) {
+      otherWrap.hidden = false;
+      otherWrap.removeAttribute('hidden');
+      otherWrap.style.display = 'block';
+      otherWrap.setAttribute('aria-hidden', 'false');
+    } else {
+      otherWrap.hidden = true;
+      otherWrap.setAttribute('hidden', '');
+      otherWrap.style.display = 'none';
+      otherWrap.setAttribute('aria-hidden', 'true');
+      const listOther = document.getElementById('matchOtherList');
+      if (listOther) listOther.innerHTML = '';
+    }
+    return otherWrap;
+  }
+
+  function renderMatchAgencySearchPanel(job, rankedList, alreadyChosen) {
+    const otherWrap = setMatchAgencySearchVisible(!alreadyChosen);
+    const searchInput = document.getElementById('matchOtherSearch');
+    if (!otherWrap || alreadyChosen) return;
+
+    if (searchInput) {
+      const keep = state.otherAgencyQuery || '';
+      if (searchInput.value !== keep) searchInput.value = keep;
+    }
+
+    const q = (searchInput?.value || state.otherAgencyQuery || '').trim().toLowerCase();
+    state.otherAgencyQuery = searchInput?.value || state.otherAgencyQuery || '';
+    const rankedIds = new Set((rankedList || []).map((a) => a.id));
+    let others = getAgencyCatalog().map(normalizeAgencyCard).filter(Boolean);
+    if (q) {
+      others = others.filter((a) => [a.name, a.serviceArea, ...(a.jobTypes || [])].join(' ').toLowerCase().includes(q));
+    } else {
+      others = others.filter((a) => !rankedIds.has(a.id)).slice(0, 6);
+    }
+
+    const listOther = document.getElementById('matchOtherList');
+    if (!listOther) return;
+    if (others.length) {
+      listOther.innerHTML = `<div class="crew-fit-grid">${others.map((a) => matchCardHtml(a, 99, job, { other: true })).join('')}</div>`;
+      return;
+    }
+    if (q) {
+      listOther.innerHTML = '<p class="empty-note" style="padding:4px;margin:0;font-size:12px;">No agencies match that search.</p>';
+      return;
+    }
+    listOther.innerHTML = !(rankedList || []).length
+      ? '<p class="empty-note" style="padding:4px;margin:0;font-size:12px;">No other agencies listed yet. Try searching by name or area.</p>'
+      : '<p class="empty-note" style="padding:4px;margin:0;font-size:12px;">Type a name or area to find an agency outside the ranked Matching list.</p>';
   }
 
   function nextFarmSiteId() {
@@ -5431,6 +5526,13 @@
     </div>`;
   }
 
+  const CLIENT_DAILY_RATE_MIN = 450;
+
+  function parseRateInput(value) {
+    const n = Number(String(value == null ? '' : value).replace(/,/g, '').trim());
+    return Number.isFinite(n) ? n : NaN;
+  }
+
   function blankFarmDraft() {
     return {
       id: nextFarmSiteId(),
@@ -5439,6 +5541,7 @@
       skills: [],
       farmCategory: 'Grain Crops',
       hourlyRate: '',
+      preferredOfferRate: '',
       experienceYears: '0',
       workersNeeded: '',
       street: '',
@@ -5465,6 +5568,7 @@
       skills: [...(state.selectedSkills || [])],
       farmCategory: field('farmCategory') || 'Grain Crops',
       hourlyRate: field('hourlyRate').trim(),
+      preferredOfferRate: field('preferredOfferRate').trim(),
       experienceYears: field('experienceYears') || '0',
       workersNeeded: field('workersNeeded').trim(),
       street: field('farmStreet').trim(),
@@ -5494,6 +5598,7 @@
     set('jobTitle', data.title);
     set('farmCategory', data.farmCategory || 'Grain Crops');
     set('hourlyRate', data.hourlyRate);
+    set('preferredOfferRate', data.preferredOfferRate || '');
     set('experienceYears', data.experienceYears || '0');
     set('workersNeeded', data.workersNeeded);
     set('farmStreet', data.street);
@@ -5527,6 +5632,7 @@
         ? 'Farm 1. Add another farm opens this same form again. Cancel closes this posting.'
         : `You are on farm ${number} of ${count}. Previous farm goes back. Cancel removes this farm.`;
     }
+    syncDailyRateUi({ seedPreferred: false });
     const previous = document.getElementById('previousFarmBtn');
     if (previous) previous.hidden = farmStepIndex <= 0;
     const addBtn = document.getElementById('addFarmSiteBtn');
@@ -5537,6 +5643,36 @@
         ? '<i class="fas fa-times"></i> Cancel this farm'
         : '<i class="fas fa-times"></i> Cancel';
     }
+  }
+
+  function syncDailyRateUi(options) {
+    const opts = options || {};
+    const rateInput = document.getElementById('hourlyRate');
+    const preferredInput = document.getElementById('preferredOfferRate');
+    const warning = document.getElementById('dailyRateWarning');
+    const preferredGroup = document.getElementById('preferredOfferGroup');
+    if (!rateInput) return { rate: NaN, belowMin: false };
+
+    const rate = parseRateInput(rateInput.value);
+    const belowMin = Number.isFinite(rate) && rate > 0 && rate < CLIENT_DAILY_RATE_MIN;
+    rateInput.classList.toggle('is-below-min', belowMin);
+    rateInput.setAttribute('min', String(CLIENT_DAILY_RATE_MIN));
+    rateInput.setAttribute('aria-invalid', belowMin ? 'true' : 'false');
+
+    if (warning) {
+      warning.hidden = !belowMin;
+    }
+    if (preferredGroup) {
+      const keepOpen = belowMin || !!(preferredInput && String(preferredInput.value || '').trim());
+      preferredGroup.hidden = !keepOpen;
+    }
+    if (belowMin && preferredInput && opts.seedPreferred !== false) {
+      const preferred = parseRateInput(preferredInput.value);
+      if (!Number.isFinite(preferred) || preferred <= 0) {
+        preferredInput.value = String(Math.round(rate));
+      }
+    }
+    return { rate, belowMin };
   }
 
   function saveCurrentFarmDraft() {
@@ -5780,9 +5916,25 @@
       if (draft.startDate === draft.endDate && draft.endTime <= draft.startTime) {
         return Swal.fire('Invalid time', `On the same day, clock-out for ${which} must be after clock-in.`, 'warning');
       }
-      const draftRate = Number(String(draft.hourlyRate || '').replace(/,/g, ''));
-      if (!Number.isFinite(draftRate) || draftRate < 450) {
-        return Swal.fire('Daily rate', `The daily rate for ${which} has to be at least ₱450.`, 'warning');
+      const draftRate = parseRateInput(draft.hourlyRate);
+      if (!Number.isFinite(draftRate) || draftRate < CLIENT_DAILY_RATE_MIN) {
+        syncDailyRateUi({ seedPreferred: true });
+        return Swal.fire(
+          'Daily rate',
+          `The posted daily rate for ${which} has to be at least ₱${CLIENT_DAILY_RATE_MIN}. Amounts below that belong in Preferred offer below minimum.`,
+          'warning'
+        );
+      }
+      const preferred = parseRateInput(draft.preferredOfferRate);
+      if (String(draft.preferredOfferRate || '').trim() && (!Number.isFinite(preferred) || preferred <= 0)) {
+        return Swal.fire('Preferred offer', `Enter a valid preferred offer amount for ${which}, or clear that field.`, 'warning');
+      }
+      if (Number.isFinite(preferred) && preferred >= CLIENT_DAILY_RATE_MIN) {
+        return Swal.fire(
+          'Preferred offer',
+          `Preferred offer for ${which} is only for amounts below ₱${CLIENT_DAILY_RATE_MIN}. Put ₱${CLIENT_DAILY_RATE_MIN}+ in Daily rate instead.`,
+          'warning'
+        );
       }
       const draftYears = parseInt(draft.experienceYears, 10);
       if (!Number.isFinite(draftYears) || draftYears < 0) {
@@ -5804,8 +5956,13 @@
     const startTime = primaryDraft.startTime;
     const endTime = primaryDraft.endTime;
     const durationWeeks = deriveDurationWeeks(startDate, endDate);
-    const rateRaw = Number(String(primaryDraft.hourlyRate || '').replace(/,/g, ''));
+    const rateRaw = parseRateInput(primaryDraft.hourlyRate);
+    const preferredOfferRate = parseRateInput(primaryDraft.preferredOfferRate);
     const experienceYears = parseInt(primaryDraft.experienceYears, 10);
+    const preferredNote = Number.isFinite(preferredOfferRate) && preferredOfferRate > 0 && preferredOfferRate < CLIENT_DAILY_RATE_MIN
+      ? `Preferred offer below minimum: ₱${Math.round(preferredOfferRate)}/day (posted salary remains ₱${Math.round(rateRaw)}+).`
+      : '';
+    const combinedNotes = [primaryDraft.notes || '', preferredNote].filter(Boolean).join(' ');
     farmSites.forEach((site, index) => {
       const draft = farmDrafts[index];
       site.role = (site.skills || []).join(', ');
@@ -5833,7 +5990,10 @@
       endTime,
       durationWeeks,
       hourlyRate: rateRaw,
-      notes: primaryDraft.notes || '',
+      preferredOfferRate: Number.isFinite(preferredOfferRate) && preferredOfferRate > 0 && preferredOfferRate < CLIENT_DAILY_RATE_MIN
+        ? Math.round(preferredOfferRate)
+        : null,
+      notes: combinedNotes,
       latitude: lat != null && !Number.isNaN(lat) ? lat : null,
       longitude: lng != null && !Number.isNaN(lng) ? lng : null,
     };
@@ -5985,6 +6145,7 @@
           endTime: payload.endTime,
           durationWeeks: payload.durationWeeks,
           hourlyRate: payload.hourlyRate,
+          preferredOfferRate: payload.preferredOfferRate || null,
           experienceYears: payload.experienceYears,
           notes: payload.notes,
           status: 'Matching Agencies',
@@ -6937,6 +7098,16 @@
       if (e.target.matches('.farm-site-name, .farm-site-location, .farm-site-workers')) {
         syncFarmSitesLegacyFields();
       }
+      if (e.target?.id === 'hourlyRate' || e.target?.id === 'preferredOfferRate') {
+        syncDailyRateUi({ seedPreferred: e.target.id === 'hourlyRate' });
+        saveCurrentFarmDraft();
+      }
+    });
+    document.getElementById('hourlyRate')?.addEventListener('blur', () => {
+      const status = syncDailyRateUi({ seedPreferred: true });
+      if (status.belowMin) {
+        saveCurrentFarmDraft();
+      }
     });
     document.getElementById('farmStepModal')?.addEventListener('input', (e) => {
       if (e.target.matches('.farm-site-name, .farm-site-location, .farm-site-workers')) {
@@ -7135,9 +7306,13 @@
       if (job) openCompareAgencies(job);
       else Swal.fire('No posting', 'Post a job before comparing agencies.', 'info');
     });
-    document.getElementById('matchOtherSearch')?.addEventListener('input', () => {
+    document.getElementById('matchResultsModal')?.addEventListener('input', (event) => {
+      const input = event.target?.closest?.('#matchOtherSearch');
+      if (!input) return;
+      state.otherAgencyQuery = input.value || '';
       const job = state.jobs.find((j) => j.id === state.viewingMatchJobId);
-      openMatchResultsModal(job, state.matches[job?.id]);
+      if (!job) return;
+      renderMatchAgencySearchPanel(job, rankedMatchesForJob(job).slice(0, 5), !!chosenAgencyId(job));
     });
     document.getElementById('matchedOtherSearch')?.addEventListener('input', renderMatchedView);
     const startInput = document.getElementById('startDate');
@@ -7217,6 +7392,8 @@
         return;
       }
       if (action === 'open-agreement') openAgreementRecord(jobId, agencyId);
+      // Non-selected Matching/Compare cards stay visible after lock but must not respond.
+      if (btn.closest('.crew-fit-card.is-locked, .confirm-card.is-locked')) return;
       if (action === 'view-profile') showAgencyProfile(agencyId);
       if (action === 'rate-agency') {
         const rateJob = state.jobs.find((j) => j.id === (jobId || state.activeJobId || state.viewingMatchJobId));

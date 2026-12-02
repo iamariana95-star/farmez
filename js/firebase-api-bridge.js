@@ -20,13 +20,13 @@ import {
 } from "./firebase-db-service.js?v=20260301b";
 import {
   createLaborRequest, getLaborRequest, updateLaborRequest,
-  getLaborRequestsByClient, getAllLaborRequests, subscribeLaborRequests,
+  getLaborRequestsByClient, getLaborRequestsByAgency, getAllLaborRequests, subscribeLaborRequests,
   createAgencyListing, getAgencyListing, updateAgencyListing,
   getListingsByAgency, getActiveListings,
   getMatchesForRequest, getMatchesForAgency, getAllJobMatches,
   saveJobFlow, getJobFlow, patchWorkerAvailability, listJobFlows, subscribeJobFlows,
   saveAgencyRating, listAgencyRatings
-} from "./firebase-posting-service.js?v=20261202deploy";
+} from "./firebase-posting-service.js?v=20261202agency01";
 import {
   ensureLaborServicesSeeded, getLaborServices, addLaborService,
   updateLaborService, deactivateLaborService,
@@ -93,6 +93,7 @@ window.farmezAPI = {
   getLaborRequest,
   updateLaborRequest,
   getLaborRequestsByClient,
+  getLaborRequestsByAgency,
   getAllLaborRequests,
   subscribeLaborRequests,
 

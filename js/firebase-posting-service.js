@@ -103,6 +103,10 @@ const updateLaborRequest    = (id, d) => updateDocument("labor_requests", id, d)
 const getLaborRequestsByClient = (clientId) => queryDocuments("labor_requests", [
   { field: "client_id", op: "==", value: clientId }
 ]);
+/** Agency inbox: jobs the client explicitly sent to this agency. */
+const getLaborRequestsByAgency = (agencyId) => queryDocuments("labor_requests", [
+  { field: "selected_agency_id", op: "==", value: String(agencyId || "") }
+]);
 /** Admin analytics: all labor requests (one collection read). */
 const getAllLaborRequests = () => queryDocuments("labor_requests");
 
@@ -284,7 +288,7 @@ const listAgencyRatings = () => queryDocuments("agency_ratings");
 
 export {
   createLaborRequest, getLaborRequest, updateLaborRequest,
-  getLaborRequestsByClient, getAllLaborRequests, subscribeLaborRequests,
+  getLaborRequestsByClient, getLaborRequestsByAgency, getAllLaborRequests, subscribeLaborRequests,
   createAgencyListing, getAgencyListing, updateAgencyListing,
   getListingsByAgency, getActiveListings,
   createJobMatch, getMatchesForRequest, getMatchesForAgency, getAllJobMatches,

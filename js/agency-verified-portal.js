@@ -436,11 +436,13 @@
 
   function requestRecencyTime(record) {
     const flow = flowApi()?.getFlowById?.(record?.flowId || record?.id);
-    const stamp = record?.updatedAt
+    // Prefer created/received (when the request arrived) over updatedAt so older
+    // jobs that get touched do not bury brand-new inbox items.
+    const stamp = record?.receivedAt
       || record?.createdAt
-      || record?.receivedAt
-      || flow?.updatedAt
       || flow?.createdAt
+      || record?.updatedAt
+      || flow?.updatedAt
       || record?.startDate
       || record?.dateNeeded
       || 0;
@@ -448,10 +450,20 @@
     return Number.isFinite(time) ? time : 0;
   }
 
+  function isNewIncomingRequest(record) {
+    const status = String(record?.status || '');
+    const fs = String(record?.flowStatus || '');
+    return ['New Request', 'Under Review', 'Waiting', 'Matched Job'].includes(status)
+      || ['request_sent', 'waiting', 'matched_agencies_found', 'request_posted'].includes(fs);
+  }
+
   function sortRequestsNewestFirst(rows) {
     return [...(rows || [])].sort((a, b) => {
       const diff = requestRecencyTime(b) - requestRecencyTime(a);
       if (diff !== 0) return diff;
+      const aNew = isNewIncomingRequest(a) ? 1 : 0;
+      const bNew = isNewIncomingRequest(b) ? 1 : 0;
+      if (bNew !== aNew) return bNew - aNew;
       return String(b.flowId || b.id || '').localeCompare(String(a.flowId || a.id || ''));
     });
   }
@@ -1825,7 +1837,13 @@
         return Flow.matchesAgencyFilter({ flowStatus: fs, underReview: r.status === 'Under Review' }, state.activeRequestFilter);
       });
     }
-    rows = applyTabFilters(rows, 'clientRequests', (r) => r.dateNeeded, (r) => r.clientName || r.jobTitle);
+    rows = applyTabFilters(
+      rows,
+      'clientRequests',
+      (r) => r.receivedAt || r.createdAt || r.updatedAt || r.dateNeeded,
+      (r) => r.clientName || r.jobTitle
+    );
+    // Always pin newest / new requests at the top after filter toolbar sort.
     rows = sortRequestsNewestFirst(rows);
     tbody.innerHTML = rows.length ? rows.map((r) => `
       <tr class="confirm-row" role="button" tabindex="0" aria-label="Review ${escapeHtml(r.clientName)} request" data-action="view-request" data-id="${escapeHtml(r.flowId || r.id)}">
@@ -2069,8 +2087,50 @@
     );
   }
 
+  function matchWorkerCardHtml(worker, record, alreadyDeployed) {
+    const years = Number(worker.experience) || 0;
+    const place = worker.location || [worker.city, worker.province].filter(Boolean).join(', ') || 'Location not added';
+    const wanted = Number(worker.dailyRate) > 0 ? formatPesoRate(worker.dailyRate) : 'Daily rate not added';
+    const busy = workerBusyHint(worker, record);
+    const locked = alreadyDeployed || workerStatusBucket(worker) !== 'Available' || !!busy;
+    const gender = normalizeGender(worker.gender);
+    return `<label class="match-worker${locked ? ' is-busy' : ''}">
+      <input type="checkbox" class="match-worker-check" value="${escapeHtml(worker.id)}" ${locked ? 'disabled' : ''}>
+      <span class="match-worker-copy">
+        <strong>${escapeHtml(worker.fullName || 'Worker')}</strong>
+        <span>${escapeHtml(workerSkillNames(worker).join(', ') || 'No skills listed')}${gender ? ` · ${escapeHtml(gender)}` : ''}</span>
+        <span>${escapeHtml(place)} · ${escapeHtml(wanted)}/day · ${years} ${years === 1 ? 'year' : 'years'}${busy ? ` · ${escapeHtml(busy)}` : ''}</span>
+      </span>
+    </label>`;
+  }
+
+  function crewGenderPlanHtml(flow, cap) {
+    const flowId = escapeHtml(flow?.id || flow?.flowId || '');
+    const maleVal = flow?.maleWorkersNeeded != null && flow.maleWorkersNeeded !== ''
+      ? Number(flow.maleWorkersNeeded)
+      : '';
+    const femaleVal = flow?.femaleWorkersNeeded != null && flow.femaleWorkersNeeded !== ''
+      ? Number(flow.femaleWorkersNeeded)
+      : '';
+    const male = Number.isFinite(maleVal) ? Math.max(0, Math.floor(maleVal)) : '';
+    const female = Number.isFinite(femaleVal) ? Math.max(0, Math.floor(femaleVal)) : '';
+    return `<div class="crew-gender-plan" data-flow-id="${flowId}">
+      <p class="match-crew-note">Split the ${cap} requested worker${cap === 1 ? '' : 's'} by gender (optional). Male + female should total ${cap}.</p>
+      <div class="crew-gender-row">
+        <label class="crew-gender-field">Male workers
+          <input type="number" min="0" step="1" class="crew-gender-male" inputmode="numeric" placeholder="0" value="${male === '' ? '' : male}" aria-label="Male workers count">
+        </label>
+        <div class="crew-gender-divider" role="separator" aria-hidden="true"></div>
+        <label class="crew-gender-field">Female workers
+          <input type="number" min="0" step="1" class="crew-gender-female" inputmode="numeric" placeholder="0" value="${female === '' ? '' : female}" aria-label="Female workers count">
+        </label>
+      </div>
+    </div>`;
+  }
+
   function matchingWorkersHtml(record) {
-    const matches = (state.workers || [])
+    const flow = flowApi()?.getFlowById(record.flowId || record.id) || record;
+    const pool = (state.workers || [])
       .filter((worker) => workerMatchesRequest(worker, record))
       .sort((a, b) => (Number(b.experience) || 0) - (Number(a.experience) || 0));
     const skills = requestSkillNames(record).join(', ') || record.workType || 'this job';
@@ -2082,30 +2142,44 @@
       `${hint} · ${formatPesoRate(record.hourlyRate)}`,
       'View'
     );
-    const alreadyDeployed = flowHasCrew(flowApi()?.getFlowById(record.flowId || record.id) || record);
-    const cap = requestedCrewCap(record);
+    const alreadyDeployed = flowHasCrew(flow);
+    const cap = requestedCrewCap(flow);
+    const genderPlan = crewGenderPlanHtml(flow, cap);
     const head = alreadyDeployed
       ? `<div class="match-crew-head"><button type="button" class="btn-outline-sm" disabled>Workers deployed</button></div>`
       : `<div class="match-crew-head"><button type="button" class="btn-outline-sm btn-accept" data-action="deploy-matched">Deploy workers</button></div>`;
-    if (!matches.length) {
-      return `${head}${note}<p class="match-worker-empty">No available worker matches this request yet. Add a worker with ${escapeHtml(skills)} to show them here.</p>`;
+    if (!pool.length) {
+      return `${head}${note}${genderPlan}<p class="match-worker-empty">No available worker matches this request yet. Add a worker with ${escapeHtml(skills)} to show them here.</p>`;
     }
-    const cards = matches.map((worker) => {
-      const years = Number(worker.experience) || 0;
-      const place = worker.location || [worker.city, worker.province].filter(Boolean).join(', ') || 'Location not added';
-      const wanted = Number(worker.dailyRate) > 0 ? formatPesoRate(worker.dailyRate) : 'Daily rate not added';
-      const busy = workerBusyHint(worker, record);
-      const locked = alreadyDeployed || workerStatusBucket(worker) !== 'Available' || !!busy;
-      return `<label class="match-worker${locked ? ' is-busy' : ''}">
-        <input type="checkbox" class="match-worker-check" value="${escapeHtml(worker.id)}" ${locked ? 'disabled' : ''}>
-        <span class="match-worker-copy">
-          <strong>${escapeHtml(worker.fullName || 'Worker')}</strong>
-          <span>${escapeHtml(workerSkillNames(worker).join(', ') || 'No skills listed')}</span>
-          <span>${escapeHtml(place)} · ${escapeHtml(wanted)}/day · ${years} ${years === 1 ? 'year' : 'years'}${busy ? ` · ${escapeHtml(busy)}` : ''}</span>
-        </span>
-      </label>`;
-    }).join('');
-    return `${head}${note}<div data-worker-cap="${cap}"><p class="match-crew-note">This client asked for ${cap} ${cap === 1 ? 'worker' : 'workers'}. You can select that many and no more.</p>${cards}</div>`;
+
+    const maleNeed = Number(flow.maleWorkersNeeded);
+    const femaleNeed = Number(flow.femaleWorkersNeeded);
+    const hasGenderPlan = Number.isFinite(maleNeed) && Number.isFinite(femaleNeed)
+      && maleNeed >= 0 && femaleNeed >= 0
+      && (maleNeed > 0 || femaleNeed > 0);
+
+    let cards = '';
+    if (hasGenderPlan) {
+      const maleCap = Math.max(0, Math.floor(maleNeed));
+      const femaleCap = Math.max(0, Math.floor(femaleNeed));
+      const males = pool.filter((w) => normalizeGender(w.gender) === 'Male').slice(0, maleCap);
+      const females = pool.filter((w) => normalizeGender(w.gender) === 'Female').slice(0, femaleCap);
+      const maleCards = males.map((w) => matchWorkerCardHtml(w, record, alreadyDeployed)).join('')
+        || '<p class="match-worker-empty">No male workers match this request yet.</p>';
+      const femaleCards = females.map((w) => matchWorkerCardHtml(w, record, alreadyDeployed)).join('')
+        || '<p class="match-worker-empty">No female workers match this request yet.</p>';
+      cards = `<div class="crew-gender-suggestions">
+        <div class="crew-gender-block"><h4>Suggested male (${males.length}/${maleCap})</h4>${maleCards}</div>
+        <div class="crew-gender-divider is-block" role="separator" aria-hidden="true"></div>
+        <div class="crew-gender-block"><h4>Suggested female (${females.length}/${femaleCap})</h4>${femaleCards}</div>
+      </div>`;
+    } else {
+      // Cap the suggested list to the client's requested headcount (e.g. 3 → show 3).
+      const matches = pool.slice(0, cap);
+      cards = matches.map((worker) => matchWorkerCardHtml(worker, record, alreadyDeployed)).join('');
+    }
+
+    return `${head}${note}${genderPlan}<div data-worker-cap="${cap}"><p class="match-crew-note">This client asked for ${cap} ${cap === 1 ? 'worker' : 'workers'}. Suggestions below are limited to that count — select that many and no more.</p>${cards}</div>`;
   }
 
   function requestedCrewCap(flow) {
@@ -2212,6 +2286,30 @@
     if (modal) modal.style.display = 'none';
     state.activeDetailFlowId = null;
     state.workerPickMode = null;
+  }
+
+  function saveCrewGenderPlan(triggerEl) {
+    const Flow = flowApi();
+    const plan = triggerEl?.closest?.('.crew-gender-plan') || document.querySelector('#requestMatchCrew .crew-gender-plan');
+    const flowId = plan?.getAttribute('data-flow-id') || state.activeDetailFlowId;
+    const flow = resolveRequestFlow(flowId, true);
+    if (!flow || !Flow?.upsertFlow || !plan) return;
+    const maleRaw = plan.querySelector('.crew-gender-male')?.value;
+    const femaleRaw = plan.querySelector('.crew-gender-female')?.value;
+    const male = maleRaw === '' || maleRaw == null ? null : Math.max(0, Math.floor(Number(maleRaw) || 0));
+    const female = femaleRaw === '' || femaleRaw == null ? null : Math.max(0, Math.floor(Number(femaleRaw) || 0));
+    const cap = requestedCrewCap(flow);
+    if (male != null && female != null && male + female > cap) {
+      Swal.fire('Headcount', `Male + female cannot exceed the ${cap} workers this client asked for.`, 'info');
+      return;
+    }
+    flow.maleWorkersNeeded = male;
+    flow.femaleWorkersNeeded = female;
+    Flow.upsertFlow(flow);
+    syncRequestsFromFlow();
+    persistAll();
+    // Re-render suggestions so the split list respects the gender plan + headcount cap.
+    if (state.activeDetailFlowId) openRequestDetailModal(state.activeDetailFlowId);
   }
 
   function workerLabel(id) {
@@ -2656,7 +2754,8 @@
       if (close) return close;
       return String(a.fullName || '').localeCompare(String(b.fullName || ''));
     });
-    const topClosest = ordered.slice(0, 10);
+    const recommendCap = Math.max(1, requestedCrewCap(flow));
+    const topClosest = ordered.slice(0, recommendCap);
     const noneFit = !ordered.length || ordered.every((w) => !w.meets);
     const farmHint = multiFarm
       ? `<p class="match-crew-note">Workers needed by job: ${sites.map((s, i) => `${escapeHtml(farmJobLabel(s, i))}: ${farmWorkersNeeded(s, flow)}`).join(' · ')}</p>`
@@ -2665,11 +2764,12 @@
       ? `<div class="no-match-panel" style="margin-bottom:10px;"><p><strong>No available workers right now.</strong> Deployed workers stay off this list until their current job ends.</p></div>`
       : (noneFit
         ? `<div class="no-match-panel" style="margin-bottom:10px;"><p><strong>No strong skill matches right now.</strong> Closest available workers are shown as <em>recommendations</em> only — you still decide the final crew. Deployed workers are hidden.</p></div>`
-        : `<p class="match-crew-note">System recommendations: up to 10 available workers closest to this request (${topClosest.length} highlighted). Deployed workers are excluded. Final deployment is your manual decision.</p>`);
+        : `<p class="match-crew-note">System recommendations: up to ${recommendCap} available worker${recommendCap === 1 ? '' : 's'} matching the requested headcount (${topClosest.length} highlighted). Deployed workers are excluded. Final deployment is your manual decision.</p>`);
     const highlightIds = new Set(topClosest.map((w) => String(w.id)));
     const panelSites = sites.length ? sites : [{ id: 'farm-1', name: 'Job 1', location: flow.location || '', workersNeeded: requestedCrewCap(flow) }];
     const panels = panelSites.map((site, index) => {
       const need = farmWorkersNeeded(site, flow);
+      // Show full pool for manual pick, but recommendations are capped to headcount above.
       const rows = ordered.map((w) => {
         const busy = workerBusyHint(w, flow);
         const meets = !!w.meets;
@@ -6050,6 +6150,11 @@
       if (modal && modal.style.display === 'flex') closeScaleDetails();
     });
     document.getElementById('closeRequestDetailModal')?.addEventListener('click', closeRequestDetailModal);
+    document.getElementById('requestMatchCrew')?.addEventListener('change', (e) => {
+      const input = e.target.closest('.crew-gender-male, .crew-gender-female');
+      if (!input) return;
+      saveCrewGenderPlan(input);
+    });
     document.getElementById('closeSubmitOfferModal')?.addEventListener('click', () => {
       const modal = document.getElementById('submitOfferModal');
       if (modal) modal.style.display = 'none';
