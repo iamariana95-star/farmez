@@ -213,6 +213,25 @@
     }
   }
 
+  function isSeedClientAccount() {
+    try {
+      const u = JSON.parse(localStorage.getItem('farmez_user') || '{}');
+      if (window.FarmEZWorkforceSeed?.isSeedAccount?.(u)) return true;
+      if (u && (u.seed === true || u.seeded === true)) return true;
+      const email = String(u.email || '').trim().toLowerCase();
+      return email.endsWith('@farmez.test');
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function isSeedJobRow(job) {
+    if (!job) return false;
+    if (job.seed === true || job.seeded === true || job._seed === true) return true;
+    const id = String(job.id || '');
+    return id.startsWith('seed_req_') || id.startsWith('seed_');
+  }
+
   function firestoreDateToIso(value) {
     if (!value) return null;
     if (typeof value === 'string') return value;
@@ -890,16 +909,27 @@
     state.contracts = load(KEYS.contracts, []);
     state.activity = load(KEYS.activity, []);
 
+    const allowSeed = isSeedClientAccount();
+    const stripSeedJobs = (jobs) => (Array.isArray(jobs) ? jobs : []).filter((job) => allowSeed || !isSeedJobRow(job));
+
     if (state.useDatabase) {
+      state.jobs = stripSeedJobs(state.jobs);
       const jobIds = new Set(state.jobs.map((j) => j.id));
       state.contracts = state.contracts.filter((c) => jobIds.has(c.jobId));
+      Object.keys(state.matches || {}).forEach((jobId) => {
+        if (!jobIds.has(jobId)) delete state.matches[jobId];
+      });
+      Object.keys(state.chats || {}).forEach((key) => {
+        const jobId = String(key).split('::')[0];
+        if (jobId && !jobIds.has(jobId) && !state.jobs.some((j) => String(j.id) === jobId)) delete state.chats[key];
+      });
       ensureMatchesForJobs();
       syncJobsFromFlow();
       persistAll();
       return;
     }
 
-    state.jobs = load(KEYS.jobs, []);
+    state.jobs = stripSeedJobs(load(KEYS.jobs, []));
     state.matches = load(KEYS.matches, {});
 
     Object.keys(state.matches).forEach((jobId) => {
@@ -908,6 +938,15 @@
 
     ensureMatchesForJobs();
     syncJobsFromFlow();
+    // After flow sync, drop any seed rows a name-match might have injected for real accounts.
+    if (!allowSeed) {
+      state.jobs = stripSeedJobs(state.jobs);
+      const jobIds = new Set(state.jobs.map((j) => String(j.id)));
+      state.contracts = (state.contracts || []).filter((c) => jobIds.has(String(c.jobId)));
+      Object.keys(state.matches || {}).forEach((jobId) => {
+        if (!jobIds.has(String(jobId))) delete state.matches[jobId];
+      });
+    }
     persistAll();
   }
 
@@ -6016,17 +6055,10 @@
         bestDirect = !!direct;
       }
     };
+    // Only this agency's roster — scanning every farmez_agency_*_workers key leaked DEMO-W-* across accounts.
     readAgencyRoster(agencyId).forEach((worker) => consider(worker, true));
     const catalog = getAgency(agencyId);
     (Array.isArray(catalog?.crew) ? catalog.crew : []).forEach((worker) => consider(worker, false));
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i);
-      if (!key || !/^farmez_agency_.+_workers$/.test(key)) continue;
-      try {
-        const list = JSON.parse(localStorage.getItem(key) || '[]');
-        if (Array.isArray(list)) list.forEach((worker) => consider(worker, key === `farmez_agency_${agencyId}_workers`));
-      } catch (e) { /* ignore a bad roster */ }
-    }
     return best;
   }
 

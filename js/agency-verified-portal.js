@@ -58,8 +58,31 @@
     'WRK-107', 'WRK-108', 'WRK-109', 'WRK-110', 'WRK-111',
   ]);
 
+  function isDemoWorkerRow(worker) {
+    if (window.FarmEZWorkforceSeed?.isDemoWorker) return window.FarmEZWorkforceSeed.isDemoWorker(worker);
+    if (!worker) return false;
+    if (worker._seed === true) return true;
+    return String(worker.id || '').startsWith('DEMO-W-');
+  }
+
+  function isSeedAgencyAccount() {
+    const session = getAgencySession();
+    if (window.FarmEZWorkforceSeed?.isSeedAccount?.(session)) return true;
+    try {
+      const user = JSON.parse(localStorage.getItem('farmez_user') || '{}');
+      if (window.FarmEZWorkforceSeed?.isSeedAccount?.(user)) return true;
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+
   function dropSampleWorkers(workers) {
-    return (Array.isArray(workers) ? workers : []).filter((w) => !SAMPLE_WORKER_IDS.has(String(w?.id || '')));
+    const allowDemo = isSeedAgencyAccount();
+    return (Array.isArray(workers) ? workers : []).filter((w) => {
+      if (!w) return false;
+      if (SAMPLE_WORKER_IDS.has(String(w.id || ''))) return false;
+      if (!allowDemo && isDemoWorkerRow(w)) return false;
+      return true;
+    });
   }
 
   let state = {
@@ -841,8 +864,13 @@
           phone: contact || remote.phone || '',
         });
       });
-      const extras = local.filter((worker) => !remoteIds.has(String(worker.id)) && !SAMPLE_WORKER_IDS.has(String(worker.id)));
-      state.workers = merged.concat(extras);
+      const extras = local.filter((worker) => {
+        if (!worker || remoteIds.has(String(worker.id))) return false;
+        if (SAMPLE_WORKER_IDS.has(String(worker.id))) return false;
+        if (!isSeedAgencyAccount() && isDemoWorkerRow(worker)) return false;
+        return true;
+      });
+      state.workers = dropSampleWorkers(merged.concat(extras));
     }
     state.rosterReady = true;
     renderAll();
@@ -929,22 +957,15 @@
   }
 
   function recoverWorkers(storage) {
-    const current = readWorkerList(storage.workers);
-    if (current.length) return current;
-    const fallbacks = ['farmez_agency_session_workers', 'farmez_agency_workers'];
-    for (let i = 0; i < fallbacks.length; i += 1) {
-      if (fallbacks[i] === storage.workers) continue;
-      const found = readWorkerList(fallbacks[i]);
-      if (found.length) return found;
-    }
-    return [];
+    // Only the per-agency key — never inherit global/session/other-agency rosters.
+    return readWorkerList(storage.workers);
   }
 
   function initStorage() {
     const STORAGE = getStorageKeys();
     if (!localStorage.getItem(STORAGE.initFlag)) {
       LEGACY_STORAGE_KEYS.forEach((key) => {
-        if (key !== 'farmez_agency_workers') localStorage.removeItem(key);
+        localStorage.removeItem(key);
       });
       [
         STORAGE.requests,
@@ -960,9 +981,14 @@
     state.requests = load(STORAGE.requests, []);
     state.workers = recoverWorkers(STORAGE);
     try {
-      const seedResult = window.FarmEZWorkforceSeed?.ensureAgencyWorkforceSeed?.({ agencyId: getAgencyId() });
-      if (seedResult?.seeded) {
+      const seedResult = window.FarmEZWorkforceSeed?.ensureAgencyWorkforceSeed?.({
+        agencyId: getAgencyId(),
+        account: getAgencySession(),
+      });
+      if (seedResult?.seeded || seedResult?.cleared) {
         state.workers = recoverWorkers(STORAGE);
+      } else if (!isSeedAgencyAccount()) {
+        state.workers = dropSampleWorkers(state.workers);
       }
     } catch (e) { /* seed optional */ }
     state.assignments = load(STORAGE.assignments, []);
@@ -4158,10 +4184,13 @@
       const all = JSON.parse(localStorage.getItem('farmez_agency_ratings') || '{}') || {};
       const id = String(getAgencyId() || '');
       const byId = Array.isArray(all[id]) ? all[id] : [];
-      const byName = Object.values(all).flat().filter((row) => row && String(row.agencyName || '') === String(getAgencyDisplayName()));
-      const merged = byId.concat(byName);
+      // Do not merge other agencies' ratings by display name — that leaks seed/demo scores.
+      const merged = byId;
+      const allowDemo = isSeedAgencyAccount();
       const seen = new Set();
       return merged.filter((row) => {
+        if (!row) return false;
+        if (!allowDemo && (row._seed === true || String(row.jobId || '').startsWith('demo_job_'))) return false;
         const key = `${row.ratedAt || ''}|${row.score}|${row.jobId || ''}`;
         if (seen.has(key)) return false;
         seen.add(key);
@@ -4504,25 +4533,8 @@
   }
 
   function mirrorWorkerAvailability(worker) {
+    // Keep availability on this agency's roster only — do not write into other agencies' keys.
     if (!worker?.id) return;
-    for (let i = 0; i < localStorage.length; i += 1) {
-      const key = localStorage.key(i);
-      if (!key || !/^farmez_agency_.+_workers$/.test(key)) continue;
-      if (key === getStorageKeys().workers) continue;
-      try {
-        const list = JSON.parse(localStorage.getItem(key) || '[]');
-        if (!Array.isArray(list)) continue;
-        let changed = false;
-        list.forEach((row) => {
-          if (String(row.id) !== String(worker.id)) return;
-          row.status = worker.status;
-          row.unavailableReason = worker.unavailableReason || '';
-          row.statusUpdatedAt = worker.statusUpdatedAt;
-          changed = true;
-        });
-        if (changed) localStorage.setItem(key, JSON.stringify(list));
-      } catch (e) { /* ignore a bad roster */ }
-    }
   }
 
   function availabilityRecord(worker) {

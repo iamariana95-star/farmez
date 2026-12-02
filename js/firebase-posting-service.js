@@ -169,8 +169,10 @@ function partyLookups(field, id, name) {
   const filters = [];
   const text = id == null ? "" : String(id).trim();
   if (text) {
+    // When uid is known, query only by id — name lookups pull other users' seed/demo rows.
     filters.push([{ field, op: "==", value: text }]);
     if (/^\d+$/.test(text)) filters.push([{ field, op: "==", value: Number(text) }]);
+    return filters;
   }
   const label = name == null ? "" : String(name).trim();
   if (label) filters.push([{ field: field === "clientId" ? "clientName" : "agencyName", op: "==", value: label }]);

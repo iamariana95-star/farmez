@@ -26,7 +26,7 @@ import {
   getMatchesForRequest, getMatchesForAgency, getAllJobMatches,
   saveJobFlow, patchWorkerAvailability, listJobFlows, subscribeJobFlows,
   saveAgencyRating, listAgencyRatings
-} from "./firebase-posting-service.js?v=20260301b";
+} from "./firebase-posting-service.js?v=20261202a";
 import {
   ensureLaborServicesSeeded, getLaborServices, addLaborService,
   updateLaborService, deactivateLaborService,

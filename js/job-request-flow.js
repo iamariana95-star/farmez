@@ -128,6 +128,8 @@
   let flushing = false;
   let lastPersistOk = true;
   let flowUnsub = null;
+  /** Last hydrate party scope — used to keep global farmez_job_flow from leaking across accounts. */
+  let hydrateScope = { clientId: '', clientName: '', agencyId: '', agencyName: '' };
 
   function postingKey(flow) {
     return [
@@ -375,6 +377,25 @@
     return base;
   }
 
+  function flowMatchesHydrateScope(flow) {
+    if (!flow) return false;
+    const clientId = hydrateScope.clientId;
+    const agencyId = hydrateScope.agencyId;
+    const clientName = hydrateScope.clientName;
+    const agencyName = hydrateScope.agencyName;
+    if (clientId && sameId(flow.clientId, clientId)) return true;
+    if (agencyId && sameId(flow.agencyId, agencyId)) return true;
+    const orphanClient = flow.clientId == null || flow.clientId === '';
+    const orphanAgency = flow.agencyId == null || flow.agencyId === '';
+    const flowClientName = String(flow.clientName || '').trim().toLowerCase();
+    const flowAgencyName = String(flow.agencyName || '').trim().toLowerCase();
+    if (clientId && orphanClient && clientName && flowClientName === clientName) return true;
+    if (agencyId && orphanAgency && agencyName && flowAgencyName === agencyName) return true;
+    // Already in the in-memory cache for this session (crew refresh path).
+    if (cache.some((row) => row && sameId(row.id, flow.id))) return true;
+    return false;
+  }
+
   function absorbLocalStorage() {
     let local = [];
     try {
@@ -387,6 +408,7 @@
     const map = new Map(cache.filter((flow) => flow && flow.id).map((flow) => [flow.id, flow]));
     local.forEach((flow) => {
       if (!flow || !flow.id) return;
+      if (!flowMatchesHydrateScope(flow)) return;
       map.set(flow.id, mergeFlowRecords(map.get(flow.id), flow));
     });
     cache = normalizeCached([...map.values()]);
@@ -547,6 +569,7 @@
     const clientName = scope && scope.clientName ? String(scope.clientName).trim().toLowerCase() : '';
     const agencyId = scope && scope.agencyId ? String(scope.agencyId) : '';
     const agencyName = scope && scope.agencyName ? String(scope.agencyName).trim().toLowerCase() : '';
+    hydrateScope = { clientId, clientName, agencyId, agencyName };
     let remote = [];
     if (api) {
       try {
@@ -571,10 +594,15 @@
       if (!flow || !flow.id || byId.has(flow.id)) return;
       const flowClientName = String(flow.clientName || '').trim().toLowerCase();
       const flowAgencyName = String(flow.agencyName || '').trim().toLowerCase();
+      const orphanClient = flow.clientId == null || flow.clientId === '';
+      const orphanAgency = flow.agencyId == null || flow.agencyId === '';
+      // Prefer uid match. Name match only for orphan flows (missing party id) — never claim another account's seed data.
       const mine = (clientId && sameId(flow.clientId, clientId))
-        || (clientName && flowClientName && flowClientName === clientName)
         || (agencyId && sameId(flow.agencyId, agencyId))
-        || (agencyName && flowAgencyName && flowAgencyName === agencyName);
+        || (clientId && orphanClient && clientName && flowClientName && flowClientName === clientName)
+        || (agencyId && orphanAgency && agencyName && flowAgencyName && flowAgencyName === agencyName)
+        || (!clientId && !agencyId && clientName && flowClientName && flowClientName === clientName)
+        || (!clientId && !agencyId && agencyName && flowAgencyName && flowAgencyName === agencyName);
       if (!mine) return;
       byId.set(flow.id, flow);
       uploads.push(flow);
@@ -592,9 +620,11 @@
         }
       }
     }
-    if (api && !uploadFailed) {
-      try { localStorage.removeItem(STORAGE_KEY); } catch (e) { /* ignore */ }
-    }
+    // Always drop foreign/seed rows from the shared localStorage key for this browser session.
+    try {
+      if (api && !uploadFailed) localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY, JSON.stringify(cache));
+    } catch (e) { /* ignore */ }
 
     if (api && typeof api.subscribeJobFlows === 'function') {
       if (typeof flowUnsub === 'function') flowUnsub();
@@ -1044,11 +1074,12 @@
       if (!f) return false;
       const sameName = nameLower && String(f.agencyName || '').trim().toLowerCase() === nameLower;
       if (sid && sameId(f.agencyId, sid)) return true;
-      if (sameName && (!sid || !f.agencyId || sameId(f.agencyId, sid))) return true;
-      if (sameName && sid) return true;
+      // Orphan rows (no agencyId): allow name match only so legacy drafts can be claimed once.
+      if (sid && (f.agencyId == null || f.agencyId === '') && sameName) return true;
+      if (!sid && sameName) return true;
       return false;
     }).map((f) => {
-      if (sid && (f.agencyId == null || f.agencyId === '' || !sameId(f.agencyId, sid)) && nameLower && String(f.agencyName || '').trim().toLowerCase() === nameLower) {
+      if (sid && (f.agencyId == null || f.agencyId === '') && nameLower && String(f.agencyName || '').trim().toLowerCase() === nameLower) {
         f.agencyId = sid;
       }
       return f;
@@ -1062,7 +1093,10 @@
     return flows.filter((f) => {
       if (!f) return false;
       if (clientId && f.clientId != null && f.clientId !== '' && sameId(f.clientId, clientId)) return true;
-      return name && String(f.clientName || '').trim().toLowerCase() === name;
+      // Name match only when the flow has no clientId (orphan) — never inherit another client's seed jobs.
+      if (clientId && (f.clientId == null || f.clientId === '') && name && String(f.clientName || '').trim().toLowerCase() === name) return true;
+      if (!clientId && name && String(f.clientName || '').trim().toLowerCase() === name) return true;
+      return false;
     }).map((f) => {
       if (clientId && (f.clientId == null || f.clientId === '')) {
         f.clientId = String(clientId);

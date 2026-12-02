@@ -195,6 +195,28 @@
     });
   }
 
+  function isDemoWorker(worker) {
+    if (!worker) return false;
+    if (worker._seed === true) return true;
+    return String(worker.id || '').startsWith('DEMO-W-');
+  }
+
+  function isDemoRating(row) {
+    if (!row) return false;
+    const jobId = String(row.jobId || '');
+    return jobId.startsWith('demo_job_') || row._seed === true;
+  }
+
+  /** Seed accounts only (seed:true / @farmez.test). Real registrations must stay empty. */
+  function isSeedAccount(record) {
+    if (!record || typeof record !== 'object') return false;
+    if (record.seed === true || record.seeded === true) return true;
+    const email = String(record.email || '').trim().toLowerCase();
+    if (!email) return false;
+    if (email.endsWith('@farmez.test')) return true;
+    return /^(client|agency)\d{2}@farmez\.test$/i.test(email);
+  }
+
   function seedAgencyRatings(agencyId) {
     if (!agencyId) return;
     try {
@@ -203,12 +225,27 @@
       const existing = Array.isArray(all[key]) ? all[key] : [];
       if (existing.length >= 3) return;
       const samples = [
-        { score: 5, comment: 'Crew arrived on time and finished the block.', ratedAt: isoDaysAgo(12), jobId: 'demo_job_1', clientName: 'Demo Farm Owner' },
-        { score: 4, comment: 'Good harvest pace; one late day.', ratedAt: isoDaysAgo(20), jobId: 'demo_job_2', clientName: 'Demo Farm Owner' },
-        { score: 5, comment: 'Reliable sugarcane team.', ratedAt: isoDaysAgo(35), jobId: 'demo_job_3', clientName: 'Demo Farm Owner' },
+        { score: 5, comment: 'Crew arrived on time and finished the block.', ratedAt: isoDaysAgo(12), jobId: 'demo_job_1', clientName: 'Demo Farm Owner', _seed: true },
+        { score: 4, comment: 'Good harvest pace; one late day.', ratedAt: isoDaysAgo(20), jobId: 'demo_job_2', clientName: 'Demo Farm Owner', _seed: true },
+        { score: 5, comment: 'Reliable sugarcane team.', ratedAt: isoDaysAgo(35), jobId: 'demo_job_3', clientName: 'Demo Farm Owner', _seed: true },
       ];
       all[key] = existing.concat(samples.slice(0, 3 - existing.length));
       localStorage.setItem(RATINGS_KEY, JSON.stringify(all));
+    } catch (e) { /* ignore */ }
+  }
+
+  function clearDemoAgencyRatings(agencyId) {
+    if (!agencyId) return;
+    try {
+      const all = JSON.parse(localStorage.getItem(RATINGS_KEY) || '{}') || {};
+      const key = String(agencyId);
+      const existing = Array.isArray(all[key]) ? all[key] : [];
+      const kept = existing.filter((row) => !isDemoRating(row));
+      if (kept.length !== existing.length) {
+        if (kept.length) all[key] = kept;
+        else delete all[key];
+        localStorage.setItem(RATINGS_KEY, JSON.stringify(all));
+      }
     } catch (e) { /* ignore */ }
   }
 
@@ -220,13 +257,35 @@
     return `${SEED_FLAG_PREFIX}${agencyId || 'session'}`;
   }
 
+  /** Remove DEMO-W-* workers and demo ratings for a real (non-seed) agency. */
+  function clearAgencyDemoWorkforce(agencyId) {
+    const id = agencyId || 'session';
+    let removed = 0;
+    try {
+      const key = workersStorageKey(id);
+      const current = JSON.parse(localStorage.getItem(key) || '[]') || [];
+      const keep = (Array.isArray(current) ? current : []).filter((w) => !isDemoWorker(w));
+      removed = (Array.isArray(current) ? current.length : 0) - keep.length;
+      localStorage.setItem(key, JSON.stringify(keep));
+      localStorage.removeItem(seedFlagKey(id));
+    } catch (e) { /* ignore */ }
+    clearDemoAgencyRatings(id);
+    return { cleared: true, removed };
+  }
+
   function ensureAgencyWorkforceSeed(options) {
     const agencyId = options?.agencyId || 'session';
     const force = !!options?.force;
+    const account = options?.account || null;
+    // Never inject demo roster/ratings into newly registered agencies.
+    if (!force && !isSeedAccount(account)) {
+      return Object.assign({ seeded: false, reason: 'not_seed_account' }, clearAgencyDemoWorkforce(agencyId));
+    }
+
     const flag = seedFlagKey(agencyId);
     try {
       if (!force && localStorage.getItem(flag) === '1') {
-        // Still ensure ratings exist for analytics demos
+        // Still ensure ratings exist for analytics demos on seed accounts
         seedAgencyRatings(agencyId);
         return { seeded: false, reason: 'already_seeded' };
       }
@@ -238,7 +297,7 @@
     } catch (e) {
       current = [];
     }
-    const realCount = (Array.isArray(current) ? current : []).filter((w) => w && !String(w.id || '').startsWith('DEMO-W-')).length;
+    const realCount = (Array.isArray(current) ? current : []).filter((w) => w && !isDemoWorker(w)).length;
     if (!force && realCount >= 8) {
       try { localStorage.setItem(flag, '1'); } catch (e) { /* ignore */ }
       seedAgencyRatings(agencyId);
@@ -246,7 +305,7 @@
     }
 
     const seeded = demoWorkers(agencyId);
-    const keep = (Array.isArray(current) ? current : []).filter((w) => w && !String(w.id || '').startsWith('DEMO-W-'));
+    const keep = (Array.isArray(current) ? current : []).filter((w) => w && !isDemoWorker(w));
     const next = keep.concat(seeded);
     try {
       localStorage.setItem(workersStorageKey(agencyId), JSON.stringify(next));
@@ -274,6 +333,9 @@
 
   global.FarmEZWorkforceSeed = {
     ensureAgencyWorkforceSeed,
+    clearAgencyDemoWorkforce,
+    isSeedAccount,
+    isDemoWorker,
     demoWorkers,
     summarizeSeedCoverage,
     SEED_FLAG_PREFIX,
