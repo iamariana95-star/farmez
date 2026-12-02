@@ -3503,11 +3503,23 @@
     });
   }
 
+  function freezeJobMatches(jobId) {
+    if (!jobId) return;
+    state.matchMeta = state.matchMeta || {};
+    state.matchMeta[jobId] = {
+      ...(state.matchMeta[jobId] || {}),
+      frozen: true,
+      topWorkers: state.matchMeta[jobId]?.topWorkers || [],
+    };
+  }
+
   function applyAgencySelection(job, agency, agencyId) {
     const Flow = flowApi();
     if (chosenAgencyId(job)) return;
 
     const selectedId = String(agency.id || agencyId || '');
+    // Lock the ranked list the client reviewed — late rematch must not inject more cards.
+    freezeJobMatches(job.id);
     job.status = Flow ? Flow.getClientLabel(Flow.FLOW.REQUEST_SENT) : 'Request Sent to Agency';
     job.agencyId = selectedId;
     job.chosenAgencyId = selectedId;
@@ -3521,10 +3533,8 @@
         flow = Flow.setFlowStatus(flow, Flow.FLOW.REQUEST_SENT, { underReview: false });
       }
       Flow.addMessage(flow, 'client', `[Job Request Submitted]\nTitle: ${job.title}\nType of work: ${job.workType}\nWorkers: ${job.workersNeeded}\nFarms: ${farmSitesSummary(job.farmSites || job.farms) || job.location}\nDistribution: ${job.workerDistributionMode || 'per_farm_quota'}\nDaily rate: ${formatPeso(job.hourlyRate)}\nYears of experience: ${experienceLabel(job.experienceYears)}\nSkills: ${(job.skills || []).join(', ')}`);
-      if (typeof Flow.publishMatchedFlows === 'function') {
-        const otherMatches = (state.matches[job.id] || []).filter((row) => String(row.id || row.agencyId) !== selectedId);
-        Flow.publishMatchedFlows(job, otherMatches, getClientInfo());
-      }
+      // Do not publish MATCHED flows for other ranked agencies after a real selection —
+      // that path was expanding the client match UI and notifying agencies that were never chosen.
       if (window.farmezAPI?.updateLaborRequest && job.id) {
         window.farmezAPI.updateLaborRequest(job.id, {
           selected_agency_id: selectedId,
@@ -5255,13 +5265,22 @@
       return;
     }
 
-    if (matches) state.matches[job?.id] = matches;
-    state.viewingMatchJobId = job?.id || state.viewingMatchJobId;
-    if (job?.id && (!state.matchMeta?.[job.id]?.topWorkers || !state.matches[job.id]?.length)) {
+    const jobId = job?.id;
+    const alreadyChosen = !!(job && chosenAgencyId(job));
+    const frozen = !!(jobId && state.matchMeta?.[jobId]?.frozen);
+    // Keep the list the client already saw once an agency is chosen or the list is frozen.
+    if (matches && Array.isArray(matches) && !alreadyChosen && !frozen) {
+      state.matches[jobId] = matches;
+    }
+    state.viewingMatchJobId = jobId || state.viewingMatchJobId;
+
+    const hasMatches = !!(jobId && state.matches[jobId]?.length);
+    if (jobId && !alreadyChosen && !frozen && !hasMatches) {
       matchAgenciesForJob(job);
     }
+
     let list = rankedMatchesForJob(job).slice(0, 5);
-    if (!list.length && job?.id && getAgencyCatalog().length) {
+    if (!list.length && jobId && !alreadyChosen && !frozen && getAgencyCatalog().length) {
       const closest = closestCatalogAgencies(job, 5);
       if (closest.length) {
         state.matches[job.id] = closest;
@@ -5278,15 +5297,26 @@
         list = rankedMatchesForJob(job).slice(0, 5);
       }
     }
+
+    // After selection, only show the agencies from the frozen ranked set (selected + closed).
+    if (alreadyChosen && list.length) {
+      const chosen = String(chosenAgencyId(job));
+      list = list.slice().sort((a, b) => {
+        const aHit = String(a.id || a.agencyId) === chosen ? 0 : 1;
+        const bHit = String(b.id || b.agencyId) === chosen ? 0 : 1;
+        return aHit - bHit;
+      });
+    }
+
     const visible = list;
     const otherAgencies = document.getElementById('matchOtherAgencies');
     if (otherAgencies) otherAgencies.hidden = true;
 
     if (subtitleEl) {
-      if (chosenAgencyId(job)) {
-        subtitleEl.textContent = '';
-        subtitleEl.hidden = true;
-        subtitleEl.style.display = 'none';
+      if (alreadyChosen) {
+        subtitleEl.textContent = 'Agency selected. Other ranked matches are closed for this posting.';
+        subtitleEl.hidden = false;
+        subtitleEl.style.display = '';
       } else {
         subtitleEl.textContent = 'Ranked matches only. No agency is selected yet. Review the list, then choose who should receive this job.';
         subtitleEl.hidden = false;
@@ -5301,31 +5331,41 @@
     if (!list.length) {
       listEl.innerHTML = '';
     } else {
-      listEl.innerHTML = `<p style="font-size:13px;color:#0f4b2b;margin:14px 0 8px;"><strong>Top ${list.length} agencies closest to your requirements</strong></p>`
+      const heading = alreadyChosen
+        ? 'Selected agency'
+        : `Top ${list.length} agencies closest to your requirements`;
+      listEl.innerHTML = `<p style="font-size:13px;color:#0f4b2b;margin:14px 0 8px;"><strong>${heading}</strong></p>`
         + `<div class="crew-fit-grid">${visible.map((m, idx) => matchCardHtml(m, idx, job)).join('')}</div>`;
-      if (!state.matchShowAll && list.length > visible.length) {
+      if (!alreadyChosen && !state.matchShowAll && list.length > visible.length) {
         listEl.innerHTML += `<button type="button" class="btn-outline-sm" id="matchSeeMoreBtn" style="align-self:center;">See more agencies (${list.length - visible.length})</button>`;
       }
     }
 
     const otherWrap = document.getElementById('matchOtherAgencies');
     if (otherWrap) {
-      const q = (document.getElementById('matchOtherSearch')?.value || state.otherAgencyQuery || '').trim().toLowerCase();
-      const rankedIds = new Set(list.map((a) => a.id));
-      let others = getAgencyCatalog().map(normalizeAgencyCard).filter(Boolean);
-      if (q) {
-        others = others.filter((a) => [a.name, a.serviceArea, ...(a.jobTypes || [])].join(' ').toLowerCase().includes(q));
+      // Never surface catalog "other agencies" after a selection — that looked like a rematch bug.
+      if (alreadyChosen || frozen) {
+        otherWrap.hidden = true;
+        const listOther = document.getElementById('matchOtherList');
+        if (listOther) listOther.innerHTML = '';
       } else {
-        others = others.filter((a) => !rankedIds.has(a.id)).slice(0, 6);
-      }
-      const listOther = document.getElementById('matchOtherList');
-      if (listOther) {
-        const emptyFallback = !list.length
-          ? '<p class="empty-note" style="padding:4px;margin:0;font-size:12px;">No other agencies listed yet. Try searching by name or area.</p>'
-          : '';
-        listOther.innerHTML = others.length
-          ? `<div class="crew-fit-grid">${others.map((a) => matchCardHtml(a, 99, job, { other: true })).join('')}</div>`
-          : (q ? '<p class="empty-note" style="padding:4px;margin:0;font-size:12px;">No other agencies match that search.</p>' : emptyFallback);
+        const q = (document.getElementById('matchOtherSearch')?.value || state.otherAgencyQuery || '').trim().toLowerCase();
+        const rankedIds = new Set(list.map((a) => a.id));
+        let others = getAgencyCatalog().map(normalizeAgencyCard).filter(Boolean);
+        if (q) {
+          others = others.filter((a) => [a.name, a.serviceArea, ...(a.jobTypes || [])].join(' ').toLowerCase().includes(q));
+        } else {
+          others = others.filter((a) => !rankedIds.has(a.id)).slice(0, 6);
+        }
+        const listOther = document.getElementById('matchOtherList');
+        if (listOther) {
+          const emptyFallback = !list.length
+            ? '<p class="empty-note" style="padding:4px;margin:0;font-size:12px;">No other agencies listed yet. Try searching by name or area.</p>'
+            : '';
+          listOther.innerHTML = others.length
+            ? `<div class="crew-fit-grid">${others.map((a) => matchCardHtml(a, 99, job, { other: true })).join('')}</div>`
+            : (q ? '<p class="empty-note" style="padding:4px;margin:0;font-size:12px;">No other agencies match that search.</p>' : emptyFallback);
+        }
       }
     }
 
@@ -5976,6 +6016,11 @@
             (window.FarmEZMatchingConfig?.TOP_N || 10)
           ).then((dbMatches) => {
             if (!Array.isArray(dbMatches) || !dbMatches.length) return;
+            const posted = state.jobs.find((item) => item.id === requestId) || job;
+            // Never expand/replace the ranked list after the client already picked an agency.
+            if (posted && chosenAgencyId(posted)) return;
+            if (state.matchMeta?.[requestId]?.frozen) return;
+
             state.matches[requestId] = dbMatches.map((m) => ({
               id: m.agency_id,
               agencyId: m.agency_id,
@@ -5986,8 +6031,17 @@
               verified: true,
               fromFirebase: true,
             }));
-            const posted = state.jobs.find((item) => item.id === requestId) || job;
-            if (posted && !chosenAgencyId(posted)) {
+            state.matchMeta = state.matchMeta || {};
+            state.matchMeta[requestId] = {
+              ...(state.matchMeta[requestId] || {}),
+              softFallback: false,
+              totalRanked: state.matches[requestId].length,
+              qualifyingCount: state.matches[requestId].length,
+              postingWide: true,
+              topWorkers: state.matchMeta[requestId]?.topWorkers || [],
+              fromFirebase: true,
+            };
+            if (posted) {
               posted.status = 'Matched Agencies Found';
               if (Flow?.publishMatchedFlows) {
                 Flow.publishMatchedFlows(posted, state.matches[requestId], getClientInfo());
