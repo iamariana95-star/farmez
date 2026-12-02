@@ -2507,13 +2507,46 @@
 .attendance-board {
     padding: 16px 18px;
 }
+.attendance-board-toggle {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+    color: inherit;
+}
+.attendance-board-toggle:focus-visible {
+    outline: 2px solid #1f7b3e;
+    outline-offset: 3px;
+    border-radius: 10px;
+}
 .attendance-board-head {
     display: flex;
     justify-content: space-between;
     gap: 12px;
     align-items: flex-start;
     flex-wrap: wrap;
+}
+.attendance-board.is-open .attendance-board-head {
     margin-bottom: 12px;
+}
+.attendance-board-chevron {
+    display: inline-block;
+    margin-left: 6px;
+    font-size: 12px;
+    color: #1f7b3e;
+    transition: transform 0.18s ease;
+    vertical-align: middle;
+}
+.attendance-board.is-open .attendance-board-chevron {
+    transform: rotate(180deg);
+}
+.attendance-board-panel[hidden] {
+    display: none;
 }
 .attendance-board-date {
     font-size: 12px;

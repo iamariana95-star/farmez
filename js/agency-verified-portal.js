@@ -90,6 +90,7 @@
     confirmationFilter: 'pending',
     confirmationReturn: 'myConfirmation',
     reviewFlowId: null,
+    attendanceBoardOpen: false,
   };
 
   const FILTER_MOUNTS = {
@@ -2945,14 +2946,31 @@
     return rows.sort((a, b) => String(a.name).localeCompare(String(b.name)));
   }
 
+  function syncAttendanceBoardOpen() {
+    const board = document.getElementById('agencyAttendanceBoard');
+    const toggle = document.getElementById('agencyAttendanceToggle');
+    const panel = document.getElementById('agencyAttendancePanel');
+    const open = !!state.attendanceBoardOpen;
+    if (board) board.classList.toggle('is-open', open);
+    if (toggle) toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (panel) panel.hidden = !open;
+  }
+
+  function toggleAttendanceBoard() {
+    state.attendanceBoardOpen = !state.attendanceBoardOpen;
+    syncAttendanceBoardOpen();
+  }
+
   function renderAttendanceBoard() {
     const list = document.getElementById('agencyAttendanceList');
     const dateEl = document.getElementById('agencyAttendanceDate');
     const rows = collectTodayAttendanceRows();
     if (dateEl) {
       const dates = [...new Set(rows.map((row) => row.date).filter(Boolean))];
-      dateEl.textContent = dates.length === 1 ? dates[0] : (dates.length ? 'By job date' : localDateKey());
+      const dateLabel = dates.length === 1 ? dates[0] : (dates.length ? 'By job date' : localDateKey());
+      dateEl.textContent = rows.length ? `${rows.length} · ${dateLabel}` : dateLabel;
     }
+    syncAttendanceBoardOpen();
     if (!list) return;
     if (!rows.length) {
       list.innerHTML = '<p class="empty-note">No deployed workers yet. After you deploy a crew, client attendance shows here.</p>';
@@ -5501,6 +5519,8 @@
   }
 
   function bindActions() {
+    document.getElementById('agencyAttendanceToggle')?.addEventListener('click', toggleAttendanceBoard);
+
     document.getElementById('anRangePreset')?.addEventListener('change', () => {
       const custom = document.getElementById('anRangeCustomWrap');
       if (custom) custom.style.display = document.getElementById('anRangePreset').value === 'custom' ? 'flex' : 'none';

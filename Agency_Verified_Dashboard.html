@@ -721,7 +721,7 @@
         .firebase-match-list li:last-child { border-bottom: none; }
         .firebase-match-list .score { font-weight: 700; color: #1f7b3e; white-space: nowrap; }
     </style>
-    <link rel="stylesheet" href="css/dashboard-scale.css?v=20260301n">
+    <link rel="stylesheet" href="css/dashboard-scale.css?v=20261202a">
 </head>
 <body>
 
@@ -1103,14 +1103,18 @@
             </div>
             <div id="workerPoolFilterMount"></div>
             <div class="chart-card attendance-board" id="agencyAttendanceBoard" style="margin-bottom:16px;">
-                <div class="attendance-board-head">
-                    <div>
-                        <h3 style="margin:0;color:#0f4b2b;">Attendance</h3>
-                        <p style="margin:4px 0 0;font-size:13px;color:#6f9a7c;">Clients mark Present, Absent, or Excuse by date (within each job’s start–end). This list is view-only.</p>
+                <button type="button" class="attendance-board-toggle" id="agencyAttendanceToggle" aria-expanded="false" aria-controls="agencyAttendancePanel">
+                    <div class="attendance-board-head">
+                        <div>
+                            <h3 style="margin:0;color:#0f4b2b;">Attendance <i class="fas fa-chevron-down attendance-board-chevron" aria-hidden="true"></i></h3>
+                            <p style="margin:4px 0 0;font-size:13px;color:#6f9a7c;">Clients mark Present, Absent, or Excuse by date (within each job’s start–end). This list is view-only.</p>
+                        </div>
+                        <span class="attendance-board-date" id="agencyAttendanceDate"></span>
                     </div>
-                    <span class="attendance-board-date" id="agencyAttendanceDate"></span>
+                </button>
+                <div class="attendance-board-panel" id="agencyAttendancePanel" hidden>
+                    <div id="agencyAttendanceList"><p class="empty-note">No deployed workers with attendance yet.</p></div>
                 </div>
-                <div id="agencyAttendanceList"><p class="empty-note">No deployed workers with attendance yet.</p></div>
             </div>
             <div class="chart-card" style="padding:0;overflow:hidden;">
                 <div class="jobs-table-wrap">
@@ -1479,7 +1483,7 @@
 <script src="js/farmez-email-config.js"></script>
 <script src="js/farmez-email-notifications.js"></script>
 <script src="js/pending-portal-init.js"></script>
-<script src="js/agency-verified-portal.js?v=20261202e"></script>
+<script src="js/agency-verified-portal.js?v=20261202f"></script>
     <script src="js/agency-verified-dashboard.boot.js?v=20260301o"></script>
 </body>
 </html>
